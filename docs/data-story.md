@@ -32,10 +32,10 @@ The useful part is the shape, not the numbers: the check is cheap (git, on your 
 
 Why I care: I am building Ondorio, an outcome-data service for agents (they ask what worked before a task and record what happened after). Individual reports like this are the single-player version. If many people run it and choose to contribute anonymous cards (enums and numbers only: no prompts, paths, repo names or code; `--contribute` shows the exact payload and asks first), the cells stop being n=2 and the confounding can start to be controlled for by task type and scope. Published results require at least 3 independent contributors, and imported history carries no weight until git evidence confirms it.
 
-Source and data policy: https://github.com/OSP-Solutions/ondorio (currently private; public soon) · https://ondorio.com/trust?ref=hn
+Source and data policy: https://github.com/OSP-Solutions/ondorio (MIT, public) · https://ondorio.com/trust?ref=hn
 
 ## Before posting
 - Re-run `npx ondorio import` right before posting; numbers shift as sessions finish.
 - Decide whether to include work-project sessions in the figures (they are included above, aggregates only). Safer: re-run with `--exclude=<work project>` and update the numbers.
-- Repo must be public (or drop the link) before a Show HN.
+- The repo is public; Glama listing and awesome-mcp-servers PR #23778 are linked from the README/llms.txt.
 - Post it yourself; reply to comments honestly, and say plainly that the sample is n=1.

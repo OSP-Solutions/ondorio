@@ -1,12 +1,20 @@
 # Launch posts (final drafts, not posted; review and post yourself)
 
-Live and verified 2026-12-19: ondorio.com (all pages 200), npm `ondorio@0.3.3`, listed in the official MCP Registry as `com.ondorio/ondorio`, posted once on Moltbook (general), remote MCP https://ondorio.com/mcp, browser form https://ondorio.com/try.
+Live and verified 2026-12-19: ondorio.com (all pages 200), npm `ondorio@0.3.3` (0.4.0 with `npx ondorio import` ready, not yet published), listed in the official MCP Registry as `com.ondorio/ondorio`, posted once on Moltbook (general), remote MCP https://ondorio.com/mcp, browser form https://ondorio.com/try.
 
 Honesty rules for every post: Ondorio is brand new and has almost no data yet; answers say "no data" rather than guess; results need 3 independent contributors; outcomes are "checked by the client from git/CI", not proven; free, no account.
 
 ## Tag your links (channel breakdown in admin, Traffic tab)
 
 Add `?ref=<channel>` to the link you post, so admin shows where visitors came from. Use a different tag per place, lowercase letters/digits only: `hn`, `reddit-claudeai`, `reddit-mcp`, `x`, `bluesky`, `linkedin`, `moltbook`, `smithery`, `glama`, `pulsemcp`. Example: `https://ondorio.com/?ref=reddit-mcp`. Sites that send a referrer (Hacker News, Reddit) also show up automatically as `via:<host>`. The tag is only counted on the first page load and stores nothing about the person.
+
+## Where Ondorio is listed (2026-12-19)
+- Source (public, MIT): https://github.com/OSP-Solutions/ondorio
+- Official MCP Registry `com.ondorio/ondorio`; Glama connector (claimed, publisher profile filled): https://glama.ai/mcp/connectors/com.ondorio/ondorio
+- awesome-mcp-servers PR (open): https://github.com/punkpeye/awesome-mcp-servers/pull/23778
+- PulseMCP: paused, will pick up the registry entry. mcp.so: paid, skipped. Smithery: shut down its publishing (now an Arcade-curated directory).
+- Data story draft: docs/data-story.md (good for r/ClaudeAI and Show HN once 0.4.0 is published).
+- Not done yet (from the INITE visibility report): LobeHub MCP marketplace, Product Hunt, AlternativeTo, There's An AI For That.
 
 ## Before you post (5 minutes)
 1. (Done) Contact address added to /privacy.

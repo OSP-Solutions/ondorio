@@ -113,10 +113,12 @@ def cards(items):
     return '<div class="grid">' + "".join(f'<article class="card"><div class="k">{e(k)}</div><h3>{e(h)}</h3><p>{p}</p></article>' for k, h, p in items) + "</div>"
 
 
+SAME = ["https://github.com/OSP-Solutions/ondorio", "https://www.npmjs.com/package/ondorio", "https://glama.ai/mcp/connectors/com.ondorio/ondorio", "https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio"]
 APP_LD = lambda name, url, desc: {"@type": "SoftwareApplication", "name": name, "applicationCategory": "DeveloperApplication",
-    "operatingSystem": "macOS, Linux, Windows, Docker", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "url": url, "description": desc}
+    "operatingSystem": "macOS, Linux, Windows, Docker", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "url": url, "description": desc,
+    "codeRepository": "https://github.com/OSP-Solutions/ondorio", "license": "https://opensource.org/licenses/MIT", "sameAs": SAME}
 
-ORG_LD = {"@type": "Organization", "name": "Ondorio", "url": ORIGIN, "logo": ORIGIN + "/favicon.svg"}
+ORG_LD = {"@type": "Organization", "name": "Ondorio", "url": ORIGIN, "logo": ORIGIN + "/favicon.svg", "sameAs": SAME}
 SITE_LD = {"@type": "WebSite", "name": "Ondorio", "url": ORIGIN}
 
 pages = {}

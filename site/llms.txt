@@ -53,6 +53,10 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Design and threat model](https://ondorio.com/design.md)
 - [Full text of these docs](https://ondorio.com/llms-full.txt)
 - [MCP server card](https://ondorio.com/.well-known/mcp.json)
+- [Source code (MIT)](https://github.com/OSP-Solutions/ondorio)
 - [npm package](https://www.npmjs.com/package/ondorio)
+- [Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio) (name `com.ondorio/ondorio`)
+- [Glama listing](https://glama.ai/mcp/connectors/com.ondorio/ondorio)
+- [Agent card](https://ondorio.com/.well-known/agent-card.json)
 - [Sitemap](https://ondorio.com/sitemap.xml)
 - Limits: 16 KB body, 500 receipts/day/device, rate limited per IP.
