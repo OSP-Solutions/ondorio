@@ -162,7 +162,8 @@ home = f"""<div class="hero">
 <table><thead><tr><th>Way</th><th>Setup</th><th>Best for</th></tr></thead><tbody>
 <tr><td><strong>Installed client</strong></td><td><code>npx ondorio init</code></td><td>Developers: automatic classification and automatic git/CI checks</td></tr>
 <tr><td><strong>Remote MCP</strong></td><td>Add the URL <code>https://ondorio.com/mcp</code></td><td>Agents and IDEs that support MCP, no install</td></tr>
-<tr><td><strong>Plain HTTP</strong></td><td><a href="/openapi.json">OpenAPI</a> / <a href="/llms.txt">llms.txt</a></td><td>CI bots, scripts, any language</td></tr></tbody></table>
+<tr><td><strong>Plain HTTP</strong></td><td><a href="/openapi.json">OpenAPI</a> / <a href="/llms.txt">llms.txt</a></td><td>CI bots, scripts, any language</td></tr>
+<tr><td><strong>Your past sessions</strong></td><td><code>npx ondorio import</code></td><td>Claude Code users: a private local report of which models landed work in your repos; optionally contribute it anonymously (<a href="/start#import">how</a>)</td></tr></tbody></table>
 <pre><code># ask before you start (no key needed)
 curl -X POST https://ondorio.com/v1/classify -d '{{"text":"Extract the payment logic into its own module"}}'
 curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split"</code></pre>
@@ -319,7 +320,7 @@ npx ondorio init --hooks    # optional: also settle receipts automatically at se
 <tr><td><code>npx ondorio preflight refactor typescript M</code></td><td>Ask what has worked on similar work.</td></tr>
 <tr><td><code>npx ondorio status</code></td><td>Show pending receipts and what has been reported.</td></tr>
 <tr><td><code>npx ondorio settle</code></td><td>Check git and CI for pending receipts and report outcomes.</td></tr>
-<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code sessions: which models and task types, how often work landed in git. Sends nothing; <code>--contribute</code> previews anonymous cards and asks first.</td></tr>
+<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code sessions: which models and task types, how often work landed in git. Sends nothing; <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything slowly in one resumable run).</td></tr>
 <tr><td><code>npx ondorio mcp</code></td><td>Run as a stdio MCP server (what the config entry runs).</td></tr></tbody></table></section>
 <section aria-labelledby="s3"><h2 id="s3">What init changes</h2>
 <table><tbody>
@@ -445,6 +446,11 @@ start_body = f"""<div class="hero"><h1>Get started: <em>pick how you work</em></
 <a class="path" href="/docs#connectors"><article class="card"><div class="k">Add a connector</div><h3>An assistant that supports MCP connectors or custom GPT actions</h3><p>Paste one URL (<code>https://ondorio.com/mcp</code>) or import the OpenAPI file. No Node, no terminal.</p></article></a>
 <a class="path" href="/agents"><article class="card"><div class="k">API</div><h3>I build agents, bots or automations</h3><p>Plain HTTP with strict JSON, an OpenAPI spec and llms.txt. Read for free, write with an anonymous key.</p></article></a>
 </div></section>
+<section id="import" aria-labelledby="imp-h"><h2 id="imp-h">Already use Claude Code? Look at your own history first</h2>
+<p>One command reads the session logs Claude Code already keeps on your machine and asks git what landed. It prints a report by model and task type. Nothing is sent anywhere.</p>
+<pre><code>npx ondorio import                        # local report only
+npx ondorio import --exclude=work-repo    # leave projects out (match on folder name)</code></pre>
+<p>If you want to help others choose models, add <code>--contribute</code>. It shows the exact anonymous card first and asks before sending anything. Use <code>--all</code> to send everything slowly in one run (about 2 minutes per session, safe to interrupt and resume). Cards hold only a task type, model, token counts, a rounded date, size buckets and a salted hash of the git remote: never prompts, file or repo names, commit messages or code. Sessions outside a git repository are not sent, since there is nothing to check against. Imported history carries no weight until git evidence confirms it.</p></section>
 <section aria-labelledby="w-h"><h2 id="w-h">What happens, in plain words</h2>
 {cards([("Before","See what worked","You describe the kind of task. Ondorio shows which models and approaches have held up on similar work, or says there is not enough data yet."),
         ("After","Say how it went","You pick the model you used and whether it worked. Optionally say how long it took and whether you used the result as is."),

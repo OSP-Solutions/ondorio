@@ -163,14 +163,30 @@ const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ 
 const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
 
 export function buildCard(s, salt) {
-  if (s.variant !== "code" || !s.task) return null; // only code sessions with a recognizable task type are contributed
-  const card = { v: 2, variant: "code", task_type: s.task, model: s.model, harness: "claude-code", tokens: s.tok, measured: ["tokens"],
+  if (s.variant !== "code") return null; // sessions outside a git repo are not contributed (no way to verify what landed)
+  const card = { v: 2, variant: "code", task_type: s.task || "other", model: s.model, harness: "claude-code", tokens: s.tok, measured: ["tokens"],
     occurred_at: new Date(Math.floor(s.start / 86400000) * 86400000).toISOString(), self_outcome: "unknown" };
   if (s.active >= 10) { card.duration_s = Math.min(s.active, 30 * 86400); card.measured.push("duration"); }
   if (s.git.remote) card.repo_hash = createHmac("sha256", salt).update(s.git.remote).digest("hex").slice(0, 32);
   if (s.git.commits) { card.self_outcome = "success"; if (s.git.scope?.files) card.scope = s.git.scope; }
   if (!card.scope) card.size = sizeFromTokens(s.tok.out);
   return card;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isLocal = (api) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(api);
+const fmtEta = (n, gapMs) => { const m = Math.round((n * gapMs) / 60000); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
+
+// Send with retries: a network blip or deploy must not lose progress; a 429 waits and retries the same card.
+async function sendCard(deps, card, key, gapMs) {
+  for (let tries = 0; ; tries++) {
+    try { return await deps.http("POST", "/v1/receipts", card, key); }
+    catch (e) {
+      if (e.status === 429 && tries < 12) { console.error("Rate limited; waiting 10 minutes (Ctrl-C is safe: re-run to resume)."); await sleep(isLocal(deps.api) && gapMs < 1000 ? 100 : 600000); continue; }
+      if (!e.status && tries < 40) { console.error("Network error, retrying in 30s: " + (e.message || e)); await sleep(isLocal(deps.api) && gapMs < 1000 ? 100 : 30000); continue; }
+      throw e;
+    }
+  }
 }
 
 // deps: { device(), http(method, path, body, key), api }. Returns the process exit code.
@@ -190,31 +206,40 @@ export async function run({ opt, rest, deps, out }) {
 
   const state = readState();
   const fresh = sessions.filter((s) => !state.sessions[s.sid]);
-  const cards = fresh.map((s) => ({ s, card: buildCard(s, "preview") })).filter((x) => x.card); // no device is registered until you say yes
+  const eligible = fresh.filter((s) => s.variant === "code");
+  const notRepo = fresh.length - eligible.length, other = eligible.filter((s) => !s.task).length;
+  const all = flag("all");
   const MAX = 35; // the server flags bursts of 40+ receipts per hour
-  const batch = cards.slice(0, MAX);
-  const unclassified = fresh.length - cards.length;
-  console.error(`\nContribution: ${cards.length} of ${sessions.length} sessions can be sent as anonymous cards (${sessions.length - fresh.length} already sent earlier; ${unclassified} not sent: not in a git repo or task type not recognized).`);
+  const perHour = Math.min(MAX, Math.max(1, Number(opt("per-hour")) || 30));
+  const gapMs = isLocal(deps.api) && opt("gap-ms") !== undefined ? Number(opt("gap-ms")) : Math.ceil(3600 / perHour) * 1000;
+  const batch = all ? eligible : eligible.slice(0, MAX);
+  console.error(`\nContribution: ${eligible.length} sessions can be sent as anonymous cards.`);
+  console.error(`  already sent earlier: ${sessions.length - fresh.length}`);
+  console.error(`  not sent, outside a git repo (nothing to verify): ${notRepo}`);
+  console.error(`  sent with task type "other" (no keyword match, so the type is not guessed): ${other}`);
   if (!batch.length) return 0;
-  const preview = { ...batch[0].card }; console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(preview, null, 2));
+  console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
   console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote, whether work landed.\nNever sent: prompts, file or project names, repo names, branch names, commit messages, code. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
-  if (cards.length > MAX) console.error(`This run sends the first ${MAX}; re-run in an hour to send more (bursts are throttled server-side).`);
+  if (all) console.error(`\n--all: ${batch.length} cards, one every ${Math.round(gapMs / 1000)}s (about ${fmtEta(batch.length, gapMs)}). Keep this terminal open; Ctrl-C is safe and re-running resumes where it stopped.`);
+  else if (eligible.length > MAX) console.error(`\nThis run sends the first ${MAX} (the server throttles bursts). Use --all to send everything slowly in one run, or re-run in an hour.`);
   if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
   const device = await deps.device();
-  let sent = 0;
-  for (const { s } of batch) {
+  let sent = 0, failed = 0;
+  for (const s of batch) {
     const card = buildCard(s, device.salt);
     try {
-      const r = await deps.http("POST", "/v1/receipts", card, device.key);
+      const r = await sendCard(deps, card, device.key, gapMs);
       state.sessions[s.sid] = { receipt_id: r.receipt_id };
       if (s.git.commits) { try { await deps.http("POST", "/v1/outcomes", { receipt_id: r.receipt_id, source: "client", committed: true }, device.key); state.sessions[s.sid].outcome = 200; } catch { /* outcome can be retried by settle */ } }
       sent++; writeState(state);
+      if (all) console.error(`sent ${sent}/${batch.length}`);
     } catch (e) {
-      if (e.status === 429) { console.error("Rate limited; stopping. Re-run later."); break; }
-      console.error("rejected:", e.message); state.sessions[s.sid] = { error: e.status || 1 }; writeState(state);
+      console.error("rejected:", e.message); failed++; state.sessions[s.sid] = { error: e.status || 1 }; writeState(state);
     }
+    if (all && gapMs > 0 && s !== batch[batch.length - 1]) await sleep(gapMs);
+    else if (!all && gapMs > 0 && s !== batch[batch.length - 1]) await sleep(Math.min(gapMs, 2000)); // gentle even in a single batch
   }
-  out(JSON.stringify({ contributed: sent }));
+  out(JSON.stringify({ contributed: sent, failed }));
   return 0;
 }
 

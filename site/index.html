@@ -82,7 +82,8 @@ button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-rad
 <table><thead><tr><th>Way</th><th>Setup</th><th>Best for</th></tr></thead><tbody>
 <tr><td><strong>Installed client</strong></td><td><code>npx ondorio init</code></td><td>Developers: automatic classification and automatic git/CI checks</td></tr>
 <tr><td><strong>Remote MCP</strong></td><td>Add the URL <code>https://ondorio.com/mcp</code></td><td>Agents and IDEs that support MCP, no install</td></tr>
-<tr><td><strong>Plain HTTP</strong></td><td><a href="/openapi.json">OpenAPI</a> / <a href="/llms.txt">llms.txt</a></td><td>CI bots, scripts, any language</td></tr></tbody></table>
+<tr><td><strong>Plain HTTP</strong></td><td><a href="/openapi.json">OpenAPI</a> / <a href="/llms.txt">llms.txt</a></td><td>CI bots, scripts, any language</td></tr>
+<tr><td><strong>Your past sessions</strong></td><td><code>npx ondorio import</code></td><td>Claude Code users: a private local report of which models landed work in your repos; optionally contribute it anonymously (<a href="/start#import">how</a>)</td></tr></tbody></table>
 <pre><code># ask before you start (no key needed)
 curl -X POST https://ondorio.com/v1/classify -d '{"text":"Extract the payment logic into its own module"}'
 curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split"</code></pre>

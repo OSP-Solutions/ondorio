@@ -53,6 +53,7 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Design and threat model](https://ondorio.com/design.md)
 - [Full text of these docs](https://ondorio.com/llms-full.txt)
 - [MCP server card](https://ondorio.com/.well-known/mcp.json)
+- Claude Code users: `npx ondorio import` prints a local report of your past sessions by model and task type (nothing sent); `--contribute` previews and asks before sending anonymous cards.
 - [Source code (MIT)](https://github.com/OSP-Solutions/ondorio)
 - [npm package](https://www.npmjs.com/package/ondorio)
 - [Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio) (name `com.ondorio/ondorio`)
