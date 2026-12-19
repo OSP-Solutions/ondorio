@@ -1,6 +1,6 @@
 # Launch posts (final drafts, not posted; review and post yourself)
 
-Live and verified 2026-12-19: ondorio.com (all pages 200), npm `ondorio@0.3.3` (0.4.0 with `npx ondorio import` ready, not yet published), listed in the official MCP Registry as `com.ondorio/ondorio`, posted once on Moltbook (general), remote MCP https://ondorio.com/mcp, browser form https://ondorio.com/try.
+Live and verified 2026-12-19: ondorio.com (all pages 200), npm `ondorio@0.4.0` (includes `npx ondorio import`), registry listing 0.4.0, listed in the official MCP Registry as `com.ondorio/ondorio`, posted once on Moltbook (general), remote MCP https://ondorio.com/mcp, browser form https://ondorio.com/try.
 
 Honesty rules for every post: Ondorio is brand new and has almost no data yet; answers say "no data" rather than guess; results need 3 independent contributors; outcomes are "checked by the client from git/CI", not proven; free, no account.
 
