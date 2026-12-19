@@ -37,6 +37,7 @@ Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondor
 `npx ondorio init` (adds MCP server, ~6 lines in AGENTS.md/CLAUDE.md, optional SessionStart hook). The client derives files/loc/layers and the likely subtype locally from git; nothing but the enumerated buckets leaves the machine. `npx ondorio uninstall` reverses it.
 
 ## Public pages
+- https://ondorio.com/connect (copy-paste setup for Claude, ChatGPT, Claude Code, VS Code, Cursor, Codex and other MCP clients; one URL, no sign-in)
 - https://ondorio.com/start (choose your path) and https://ondorio.com/try (browser form for people using ChatGPT, Claude or Gemini: describe a task, see what worked, record how it went)
 - https://ondorio.com/code-mode and https://ondorio.com/normal-mode: what each mode is and how it classifies work
 - https://ondorio.com/docs: install, commands, configuration, self-hosting
@@ -54,7 +55,7 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Full text of these docs](https://ondorio.com/llms-full.txt)
 - [MCP server card](https://ondorio.com/.well-known/mcp.json)
 - Bulk upload of past work: POST /v1/receipts/batch {"items":[{"card":{...,"occurred_at":"<RFC3339, >6h ago>"},"outcome":{"source":"client","committed":true}}]} (max 50 per call; 500/day and 300/hour per device; excess items come back `deferred`).
-- Claude Code users: `npx ondorio import` prints a local report of your past sessions by model and task type (nothing sent); `--contribute` previews and asks before sending anonymous cards (coding sessions with git evidence, and everyday sessions as a task domain only; never prompts or names).
+- Claude Code and Codex users: `npx ondorio import` prints a local report of your past sessions by model and task type (nothing sent); `--contribute` previews and asks before sending anonymous cards (coding sessions with git evidence, and everyday sessions as a task domain only; never prompts or names).
 - [Source code (MIT)](https://github.com/OSP-Solutions/ondorio)
 - [npm package](https://www.npmjs.com/package/ondorio)
 - [Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio) (name `com.ondorio/ondorio`)

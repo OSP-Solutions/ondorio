@@ -1,0 +1,11 @@
+{
+  "name": "ondorio",
+  "owner": { "name": "OSP Solutions" },
+  "plugins": [
+    {
+      "name": "ondorio",
+      "source": "./plugins/ondorio",
+      "description": "Outcome data for AI agents: check what has worked before a task, record what was done, settle results from git."
+    }
+  ]
+}

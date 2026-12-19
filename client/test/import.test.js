@@ -159,3 +159,32 @@ test("batch path: one request carries all cards; a deferral is retried; old serv
     } finally { srv.close(); }
   }
 });
+
+test("codex rollouts are imported as codex cards without prompt or path text", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ondorio-codex-"));
+  const day = path.join(home, ".codex", "sessions", "2026", "01", "05"); fs.mkdirSync(day, { recursive: true });
+  const plain = path.join(home, "notes"); fs.mkdirSync(plain);
+  const t0 = Date.now() - 20 * 86400000, L = (o) => JSON.stringify(o);
+  const log = [
+    L({ timestamp: new Date(t0).toISOString(), type: "session_meta", payload: { id: "abc-1", cwd: plain } }),
+    L({ timestamp: new Date(t0 + 1000).toISOString(), type: "response_item", payload: { type: "message", role: "developer", content: [{ type: "input_text", text: "dev instructions" }] } }),
+    L({ timestamp: new Date(t0 + 2000).toISOString(), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>x</environment_context>" }] } }),
+    L({ timestamp: new Date(t0 + 3000).toISOString(), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "draft a pitch for Initech about SECRETPLAN" }] } }),
+    L({ timestamp: new Date(t0 + 4000).toISOString(), type: "turn_context", payload: { model: "gpt-5.5", cwd: plain } }),
+    L({ timestamp: new Date(t0 + 90000).toISOString(), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 500 } } } }),
+  ].join("\n");
+  fs.writeFileSync(path.join(day, "rollout-1.jsonl"), log + "\n");
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: "http://127.0.0.1:1" };
+  const out = execFileSync("node", [CLI, "import", "--json", "--source=codex"], { env, encoding: "utf8" });
+  const j = JSON.parse(out);
+  assert.equal(j.sessions, 1);
+  assert.equal(j.by_model[0].key, "gpt-5.5");
+  assert.ok(j.by_task.find((t) => t.key === "everyday: marketing"));
+  assert.ok(!/SECRETPLAN|Initech|notes/.test(out));
+  const { scan } = await import("../import.js");
+  const r = await scan({ home, source: "codex" });
+  const card = buildCard(r.sessions[0], "salt");
+  assert.equal(card.harness, "codex");
+  assert.deepEqual(card.tokens, { in: 600, out: 500, cached: 400 });
+  assert.ok(!/SECRETPLAN|Initech/.test(JSON.stringify(card)));
+});

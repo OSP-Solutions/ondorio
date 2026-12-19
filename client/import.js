@@ -1,4 +1,4 @@
-// `ondorio import`: a local report on your past Claude Code sessions, plus an opt-in anonymous contribution.
+// `ondorio import`: a local report on your past Claude Code and Codex sessions, plus an opt-in anonymous contribution.
 // The report runs entirely on this machine and sends nothing. Session logs are read for: timestamps, model name, token counts,
 // the working directory (to ask git what landed) and the first prompt, which is matched against local keyword rules and then
 // discarded. Only with --contribute (and an explicit yes) are enum/number cards sent: never prompts, paths, repo names,
@@ -112,20 +112,60 @@ async function parseSession(file) {
   return { sid: path.basename(file, ".jsonl"), cwd, prompt, userMsgs, model, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1] };
 }
 
-export async function scan({ home = os.homedir(), since = 0, exclude = [], withGit = true } = {}) {
-  const rootDir = path.join(home, ".claude", "projects");
-  const found = [];
-  let dirs = []; try { dirs = fs.readdirSync(rootDir); } catch { return { sessions: [], skipped: {}, rootDir, missing: true }; }
-  for (const d of dirs) {
-    let list; try { list = fs.readdirSync(path.join(rootDir, d)); } catch { continue; }
-    for (const f of list) if (f.endsWith(".jsonl")) found.push({ file: path.join(rootDir, d, f), project: d });
+
+// Codex CLI / app rollouts: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. Same rules: timestamps, model, token totals, cwd, first prompt (classified, then dropped).
+async function parseCodexSession(file) {
+  const ts = [], models = {};
+  let cwd = "", prompt = "", sid = "", last = null;
+  const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+  for await (const line of rl) {
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    const t = Date.parse(o.timestamp); if (t) ts.push(t);
+    const p = o.payload || {};
+    if (o.type === "session_meta") { sid = sid || p.id || ""; cwd = cwd || p.cwd || ""; }
+    else if (o.type === "turn_context") { cwd = cwd || p.cwd || ""; if (p.model) models[p.model] = (models[p.model] || 0) + 1; }
+    else if (o.type === "event_msg" && p.type === "token_count" && p.info?.total_token_usage) last = p.info.total_token_usage;
+    else if (o.type === "response_item" && p.type === "message" && p.role === "user" && !prompt) {
+      const txt = (Array.isArray(p.content) ? p.content.filter((x) => x?.text).map((x) => x.text).join("\n") : "");
+      if (!/^\s*(<|# AGENTS)/.test(txt)) { const q = promptText({ content: txt }); if (q.length >= 8) prompt = q; }
+    }
   }
+  const u = last || {};
+  const tok = { in: Math.max(0, (u.input_tokens || 0) - (u.cached_input_tokens || 0)) + (u.cache_write_input_tokens || 0), out: u.output_tokens || 0, cached: u.cached_input_tokens || 0 };
+  ts.sort((a, b) => a - b);
+  let active = 0; for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / 1000; if (g <= 600) active += g; }
+  const real = Object.entries(models).filter(([m]) => !/auto-review/.test(m)).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return { sid: "codex-" + (sid || path.basename(file, ".jsonl")), cwd, prompt, userMsgs: 0, model: real, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1], harness: "codex" };
+}
+
+function listFiles(dir, depth) {
+  const out = [];
+  let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of ents) {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory() && depth > 0) out.push(...listFiles(f, depth - 1)); else if (e.isFile() && e.name.endsWith(".jsonl")) out.push(f);
+  }
+  return out;
+}
+
+export async function scan({ home = os.homedir(), since = 0, exclude = [], withGit = true, source = "all" } = {}) {
+  const claudeDir = path.join(home, ".claude", "projects"), codexDir = path.join(home, ".codex", "sessions");
+  const found = [];
+  if (source === "all" || source === "claude") {
+    let dirs = []; try { dirs = fs.readdirSync(claudeDir); } catch { /* none */ }
+    for (const d of dirs) {
+      let list; try { list = fs.readdirSync(path.join(claudeDir, d)); } catch { continue; }
+      for (const f of list) if (f.endsWith(".jsonl")) found.push({ file: path.join(claudeDir, d, f), project: d, kind: "claude" });
+    }
+  }
+  if (source === "all" || source === "codex") for (const f of listFiles(codexDir, 4)) found.push({ file: f, project: "", kind: "codex" });
+  if (!found.length) return { sessions: [], skipped: {}, rootDir: claudeDir, missing: true };
   const skipped = {}, skip = (w) => { skipped[w] = (skipped[w] || 0) + 1; };
   const live = Date.now() - 3 * 3600 * 1000, sessions = [];
   const ex = exclude.map((x) => x.toLowerCase());
-  for (const { file, project } of found) {
-    if (ex.some((x) => project.toLowerCase().includes(x))) { skip("excluded by --exclude"); continue; }
-    const s = await parseSession(file);
+  for (const { file, project, kind } of found) {
+    if (project && ex.some((x) => project.toLowerCase().includes(x))) { skip("excluded by --exclude"); continue; }
+    const s = kind === "codex" ? await parseCodexSession(file) : { ...(await parseSession(file)), harness: "claude-code" };
     if (ex.some((x) => s.cwd.toLowerCase().includes(x))) { skip("excluded by --exclude"); continue; }
     if (!s.start || !s.model || s.tok.in + s.tok.out + s.tok.cached === 0 || !s.prompt) { skip("no model, tokens or prompt"); continue; }
     if (s.end > live) { skip("still active (last 3h)"); continue; }
@@ -138,7 +178,7 @@ export async function scan({ home = os.homedir(), since = 0, exclude = [], withG
     s.project = project;
     sessions.push(s);
   }
-  return { sessions, skipped, rootDir };
+  return { sessions, skipped, rootDir: claudeDir };
 }
 
 export function summarize(sessions) {
@@ -168,7 +208,7 @@ const table = (title, rows, col) => {
 };
 
 export function renderReport(sum, skipped) {
-  if (!sum.sessions) return "No Claude Code sessions found to report on (looked in ~/.claude/projects).";
+  if (!sum.sessions) return "No Claude Code or Codex sessions found to report on.";
   const sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ");
   return [
     `${sum.sessions} sessions, ${sum.first} to ${sum.last}: ${sum.code} in git repositories, ${sum.normal} elsewhere.` + (sk ? ` Skipped: ${sk}.` : ""),
@@ -182,7 +222,7 @@ const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ 
 const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
 
 export function buildCard(s, salt) {
-  const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: "claude-code", tokens: s.tok, measured: ["tokens"],
+  const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: s.harness || "claude-code", tokens: s.tok, measured: ["tokens"],
     occurred_at: new Date(Math.floor(s.start / 86400000) * 86400000).toISOString(), self_outcome: "unknown" };
   if (s.active >= 10) { base.duration_s = Math.min(s.active, 30 * 86400); base.measured.push("duration"); }
   if (s.variant !== "code") return base; // everyday sessions: enums and numbers only, no repo, no scope, nothing to verify against git
@@ -226,8 +266,10 @@ export async function run({ opt, rest, deps, out }) {
   const since = opt("since") ? Date.parse(opt("since")) : 0;
   if (opt("since") && !since) { console.error("ondorio: --since needs a date like 2026-01-31"); return 2; }
   const exclude = rest.filter((x) => x.startsWith("--exclude=")).map((x) => x.slice(10)).filter(Boolean);
-  const { sessions, skipped, missing } = await scan({ since, exclude });
-  if (missing) { out("No Claude Code session logs found (~/.claude/projects). This command reads those logs; nothing else is supported yet."); return 0; }
+  const source = (rest.find((x) => x.startsWith("--source=")) || "--source=all").slice(9);
+  if (!["all", "claude", "codex"].includes(source)) { console.error("ondorio: --source must be all, claude or codex"); return 2; }
+  const { sessions, skipped, missing } = await scan({ since, exclude, source });
+  if (missing) { out("No session logs found (looked in ~/.claude/projects and ~/.codex/sessions). This command reads Claude Code and Codex logs; for ChatGPT or Claude chat, use the connector: https://ondorio.com/connect"); return 0; }
   const sum = summarize(sessions);
   if (flag("json")) out(JSON.stringify({ ...sum, skipped }, null, 2)); else out(renderReport(sum, skipped));
   if (!flag("contribute")) {

@@ -45,8 +45,8 @@ button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-rad
 .path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--acc)}.path .card{height:100%}
 @media(max-width:560px){nav a{margin-left:10px}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}"""
 
-NAV = [("/start", "Start"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
-FOOT = [("/", "Home"), ("/start", "Get started"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
+NAV = [("/start", "Start"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
+FOOT = [("/", "Home"), ("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
         ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
 
 
@@ -163,7 +163,7 @@ home = f"""<div class="hero">
 <tr><td><strong>Installed client</strong></td><td><code>npx ondorio init</code></td><td>Developers: automatic classification and automatic git/CI checks</td></tr>
 <tr><td><strong>Remote MCP</strong></td><td>Add the URL <code>https://ondorio.com/mcp</code></td><td>Agents and IDEs that support MCP, no install</td></tr>
 <tr><td><strong>Plain HTTP</strong></td><td><a href="/openapi.json">OpenAPI</a> / <a href="/llms.txt">llms.txt</a></td><td>CI bots, scripts, any language</td></tr>
-<tr><td><strong>Your past sessions</strong></td><td><code>npx ondorio import</code></td><td>Claude Code users: a private local report of which models landed work in your repos; optionally contribute it anonymously (<a href="/start#import">how</a>)</td></tr></tbody></table>
+<tr><td><strong>Your past sessions</strong></td><td><code>npx ondorio import</code></td><td>Claude Code and Codex users: a private local report of which models landed work in your repos; optionally contribute it anonymously (<a href="/start#import">how</a>)</td></tr></tbody></table>
 <pre><code># ask before you start (no key needed)
 curl -X POST https://ondorio.com/v1/classify -d '{{"text":"Extract the payment logic into its own module"}}'
 curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split"</code></pre>
@@ -443,11 +443,11 @@ start_body = f"""<div class="hero"><h1>Get started: <em>pick how you work</em></
 <div class="grid">
 <a class="path" href="/try"><article class="card"><div class="k">No install</div><h3>ChatGPT, Claude, Gemini or Copilot in a browser or app</h3><p>Use the web form: describe your task, see what has worked for others, then tell us how yours went. Takes under a minute.</p></article></a>
 <a class="path" href="/docs#claude-code"><article class="card"><div class="k">One command</div><h3>Claude Code, Cursor, Codex or another coding agent</h3><p><code>npx ondorio init</code> adds the tool and instructions. Your agent checks what worked before big tasks and reports back; git and CI results are measured automatically.</p></article></a>
-<a class="path" href="/docs#connectors"><article class="card"><div class="k">Add a connector</div><h3>An assistant that supports MCP connectors or custom GPT actions</h3><p>Paste one URL (<code>https://ondorio.com/mcp</code>) or import the OpenAPI file. No Node, no terminal.</p></article></a>
+<a class="path" href="/connect"><article class="card"><div class="k">Add a connector</div><h3>Claude, ChatGPT, VS Code, Cursor or any MCP assistant</h3><p>Paste one URL (<code>https://ondorio.com/mcp</code>), no sign-in. Step-by-step for each tool on the <a href="/connect">connect page</a>.</p></article></a>
 <a class="path" href="/agents"><article class="card"><div class="k">API</div><h3>I build agents, bots or automations</h3><p>Plain HTTP with strict JSON, an OpenAPI spec and llms.txt. Read for free, write with an anonymous key.</p></article></a>
 </div></section>
-<section id="import" aria-labelledby="imp-h"><h2 id="imp-h">Already use Claude Code? Look at your own history first</h2>
-<p>One command reads the session logs Claude Code already keeps on your machine and asks git what landed. It prints a report by model and task type. Nothing is sent anywhere.</p>
+<section id="import" aria-labelledby="imp-h"><h2 id="imp-h">Already use Claude Code or Codex? Look at your own history first</h2>
+<p>One command reads the session logs Claude Code and Codex already keep on your machine and asks git what landed. It prints a report by model and task type. Nothing is sent anywhere.</p>
 <pre><code>npx ondorio import                        # local report only
 npx ondorio import --exclude=work-repo    # leave projects out (match on folder name)</code></pre>
 <p>If you want to help others choose models, add <code>--contribute</code>. It shows the exact anonymous card first and asks before sending anything. Use <code>--all</code> to send everything in one run in batches, so a few hundred sessions take seconds; safe to interrupt and resume. Cards hold only a task type, model, token counts, a rounded date, size buckets and a salted hash of the git remote: never prompts, file or repo names, commit messages or code. Everyday sessions (no git repository: writing, research, business development and so on) are sent too, as a task domain only: no names of people or companies, no text. Their outcome is unknown, so they carry no weight until real outcomes exist. Imported history carries no weight until git evidence confirms it.</p></section>
@@ -498,6 +498,39 @@ pages["/try"] = ("try.html", shell("/try", "Try Ondorio: See What Worked for You
     "Describe your task, see which AI models and approaches worked for others, and record how yours went. Free, anonymous, no install or account.",
     try_body, [{"@type": "WebApplication", "name": "Ondorio web form", "url": ORIGIN + "/try", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any web browser", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, faq_ld(TRY_FAQ)],
     crumb="Try it", extra_js='<script src="/try.js" defer></script>'))
+
+
+# ------------------------------------------------------------------ CONNECT
+MCP_URL = "https://ondorio.com/mcp"
+CN_FAQ = [("Do I need an account or an API key?", "No. The server needs no sign-in. Write tools use an anonymous device key that Ondorio creates for you (call ondorio_register once) or that the client creates itself."),
+          ("Which URL do I paste?", "https://ondorio.com/mcp. It speaks streamable HTTP and needs no authentication."),
+          ("Can ChatGPT or Claude read my files or history?", "No. A connector only sees what the assistant chooses to send to its tools: a task type, a model name and how it went. Read tools are marked read-only; write tools ask for your confirmation in clients that do that."),
+          ("Can I send my past sessions in one go?", "For Claude Code and Codex, yes: run npx ondorio import (local report first, contribute only if you say yes). Other assistants are connected one task at a time.")]
+NL = "\n"
+def block(title, body):
+    return f'<section class="card" style="margin:1rem 0"><h3>{title}</h3>{body}</section>'
+cn_body = f"""<div class="hero"><h1>Connect Ondorio <em>to your assistant</em></h1>
+<p class="lede">One URL, no sign-in: <code>{MCP_URL}</code>. Find your tool below and paste. Not sure it worked? Ask the assistant: &ldquo;Use Ondorio to check what has worked for a bug fix in a React app.&rdquo;</p></div>
+<section aria-labelledby="web-h"><h2 id="web-h">Chat assistants</h2>
+{block("Claude (claude.ai and the desktop app)", f'<ol><li>Open <a href="https://claude.ai/customize/connectors">Settings &gt; Connectors</a>, choose <strong>Add custom connector</strong>.</li><li>Paste <code>{MCP_URL}</code> and continue.</li><li>Choose <strong>No sign-in</strong>, then Add. Switch it on per chat from the &ldquo;+&rdquo; menu under Connectors.</li></ol><p class="note">The free plan allows one custom connector. On Team and Enterprise an owner adds it under Organization settings.</p>')}
+{block("ChatGPT (web)", f'<ol><li>Open chatgpt.com/plugins and choose <strong>Add custom MCP server</strong>.</li><li>Name it Ondorio, paste <code>{MCP_URL}</code>, authentication: <strong>No authentication</strong>.</li><li>Accept the warning for custom servers, create it, then type <code>@Ondorio</code> in a chat.</li></ol><p class="note">OpenAI documents this for Business, Enterprise and Edu workspaces; personal plans may not show it yet. If you do not see it, the <a href="/try">web form</a> does the same without any setup. Custom GPT Actions are being retired by OpenAI, so there is no GPT to install.</p>')}
+</section>
+<section aria-labelledby="code-h"><h2 id="code-h">Coding agents</h2>
+{block("Claude Code", f'<pre><code>claude mcp add --transport http ondorio {MCP_URL}</code></pre><p>Or install the plugin (adds the tool and a skill that checks before big tasks and reports after):</p><pre><code>claude plugin marketplace add OSP-Solutions/ondorio{NL}claude plugin install ondorio@ondorio</code></pre><p>Or run <code>npx ondorio init</code> in a project to write the instructions, <code>.mcp.json</code> and an optional hook.</p>')}
+{block("VS Code (Copilot agent mode)", f'<p>Add to <code>.vscode/mcp.json</code> (workspace) or use <em>MCP: Add Server</em>:</p><pre><code>{{"servers": {{"ondorio": {{"type": "http", "url": "{MCP_URL}"}}}}}}</code></pre>')}
+{block("Cursor", f'<p>Add to <code>.cursor/mcp.json</code> (project) or <code>~/.cursor/mcp.json</code> (all projects). <code>npx ondorio init</code> writes it for you when the folder exists.</p><pre><code>{{"mcpServers": {{"ondorio": {{"url": "{MCP_URL}"}}}}}}</code></pre>')}
+{block("OpenAI Codex", '<p>Codex reads MCP servers from <code>~/.codex/config.toml</code>. Check the current syntax in the Codex docs, then point it at the URL above, or use the stdio form <code>npx -y ondorio mcp</code>. To send your past Codex sessions: <code>npx ondorio import --source=codex</code>.</p>')}
+{block("Zed, Cline, Continue, JetBrains, anything with MCP", f'<p>Zed (<code>settings.json</code>): <code>"context_servers": {{"ondorio": {{"url": "{MCP_URL}"}}}}</code><br>Cline: <code>cline mcp add ondorio {MCP_URL} --transport http --yes</code><br>Continue: a YAML file in <code>.continue/mcpServers/</code> with <code>type: streamable-http</code> and the URL.<br>JetBrains AI Assistant: Settings &gt; Tools &gt; AI Assistant &gt; MCP, add <code>{{"mcpServers": {{"ondorio": {{"url": "{MCP_URL}"}}}}}}</code>.</p><p>Clients that only run local commands: <code>npx -y ondorio mcp</code> (stdio).</p>')}
+</section>
+<section aria-labelledby="api-h"><h2 id="api-h">No MCP support?</h2>
+<p>Use the <a href="/try">browser form</a>, the <a href="/openapi.json">OpenAPI file</a> or the <a href="/agents">plain HTTP API</a>. The registry entry is <code>com.ondorio/ondorio</code> in the official MCP Registry.</p></section>
+<section aria-labelledby="cf-h"><h2 id="cf-h">Questions</h2>{faq_html(CN_FAQ)}</section>"""
+pages["/connect"] = ("connect.html", shell("/connect", "Connect Ondorio to ChatGPT, Claude, Cursor, VS Code and Codex",
+    "Copy-paste setup for Claude, ChatGPT, Claude Code, VS Code, Cursor, Codex, Zed, Cline and any MCP client. One URL, no sign-in, no account.",
+    cn_body, [{"@type": "HowTo", "name": "Connect Ondorio to an AI assistant", "totalTime": "PT1M", "step": [
+        {"@type": "HowToStep", "name": "Copy the URL", "text": "Use " + MCP_URL + " as a remote MCP server with no authentication."},
+        {"@type": "HowToStep", "name": "Add it to your assistant", "text": "Add a custom connector or MCP server in your client and paste the URL."},
+        {"@type": "HowToStep", "name": "Ask it", "text": "Ask the assistant to use Ondorio to check what has worked for your kind of task."}]}, faq_ld(CN_FAQ)], crumb="Connect"))
 
 # ------------------------------------------------------------------ write
 for path, (fname, content) in pages.items():

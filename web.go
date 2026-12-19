@@ -283,7 +283,7 @@ func (s *Server) hSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	o := s.cfg.Origin
 	urls := []u{{o + "/", lm}}
-	for _, p := range []string{"/start", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/llms.txt", "/llms-full.txt", "/design.md"} {
+	for _, p := range []string{"/start", "/connect", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/llms.txt", "/llms-full.txt", "/design.md"} {
 		urls = append(urls, u{o + p, ""})
 	}
 	tasks, subs := s.st.categories(s.cfg.MinN)
@@ -379,10 +379,10 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("GET /{$}", s.hIndex(site))
 	mux.HandleFunc("GET /code-mode", s.limit(s.pages, s.hPage(site, "code-mode.html")))
 	mux.HandleFunc("GET /normal-mode", s.limit(s.pages, s.hPage(site, "normal-mode.html")))
-	for _, p := range []string{"privacy", "docs", "agents", "trust", "start", "try"} {
+	for _, p := range []string{"privacy", "docs", "agents", "trust", "start", "try", "connect"} {
 		mux.HandleFunc("GET /"+p, s.limit(s.pages, s.hPage(site, p+".html")))
 	}
-	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/start.html", "/try.html", "/index.html"} { // one canonical URL per page
+	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/start.html", "/try.html", "/connect.html", "/index.html"} { // one canonical URL per page
 		to := strings.TrimSuffix(old, ".html")
 		if old == "/index.html" {
 			to = "/"
