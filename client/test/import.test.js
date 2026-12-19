@@ -35,6 +35,7 @@ function fixture() {
   fs.writeFileSync(path.join(dir, "s2.jsonl"), sess("s2", repo, "hello there friend", 5 * 86400000));
   const plain = path.join(home, "notes"); fs.mkdirSync(plain);
   fs.writeFileSync(path.join(dir, "s3.jsonl"), sess("s3", plain, "write a poem", 6 * 86400000));
+  fs.writeFileSync(path.join(dir, "s4.jsonl"), sess("s4", plain, "draft an outreach email to Acme Corp (john@acme.com) proposing a partnership with Globex", 7 * 86400000));
   return home;
 }
 
@@ -48,12 +49,13 @@ test("report is local, JSON, and carries no prompt or project text", () => {
   const home = fixture();
   const out = execFileSync("node", [CLI, "import", "--json"], { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: "http://127.0.0.1:1" }, encoding: "utf8" });
   const j = JSON.parse(out);
-  assert.equal(j.sessions, 3);
+  assert.equal(j.sessions, 4);
   assert.equal(j.code, 2);
   const bug = j.by_task.find((t) => t.key === "bugfix");
   assert.equal(bug.sessions, 1);
   assert.equal(bug.committed, 1);
-  assert.ok(!/TOPSECRET|secret-project/.test(out));
+  assert.ok(!/TOPSECRET|secret-project|Acme|acme|Globex/.test(out));
+  assert.ok(j.by_task.find((t) => t.key === "everyday: marketing"), "business-development outreach is filed under marketing");
 });
 
 test("--exclude drops a project", () => {
@@ -62,13 +64,19 @@ test("--exclude drops a project", () => {
   assert.equal(JSON.parse(out).sessions, 0);
 });
 
+test("everyday cards hold only enums and numbers", () => {
+  const s = { variant: "normal", task: "marketing", model: "m", tok: { in: 1, out: 500, cached: 0 }, active: 90, start: Date.now() - 864e5 * 3, git: { isRepo: false } };
+  const c = buildCard(s, "salt");
+  assert.deepEqual(Object.keys(c).sort(), ["duration_s", "harness", "measured", "model", "occurred_at", "self_outcome", "task_type", "tokens", "v", "variant"]);
+  assert.equal(c.self_outcome, "unknown");
+});
+
 test("cards contain only enums, numbers and a hash", () => {
   const s = { variant: "code", task: "bugfix", model: "m", tok: { in: 1, out: 20000, cached: 0 }, active: 120, start: Date.now() - 864e5 * 5, git: { commits: 1, remote: "git@h:secret/repo.git", scope: { files: "1", loc: "1-19" } } };
   const c = buildCard(s, "salt");
   assert.equal(c.self_outcome, "success");
   assert.match(c.repo_hash, /^[0-9a-f]{32}$/);
   assert.ok(!JSON.stringify(c).includes("secret"));
-  assert.equal(buildCard({ ...s, variant: "normal" }, "salt"), null);
 });
 
 function mockServer(opts = {}) {
@@ -102,7 +110,7 @@ const runCli = (args, env, input) => new Promise((resolve) => {
   p.on("close", (code) => resolve({ code, out: o, err: e }));
 });
 
-test("--contribute --all sends code sessions (unclassified as other), skips non-repo, and resumes without duplicates", async () => {
+test("--contribute --all sends code and everyday sessions anonymously (unclassified as other) and resumes without duplicates", async () => {
   const home = fixture();
   const { srv, seen, url } = await mockServer();
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: url };
@@ -110,14 +118,18 @@ test("--contribute --all sends code sessions (unclassified as other), skips non-
   try {
     const r1 = await runCli(args, env);
     assert.equal(r1.code, 0, r1.err);
-    assert.equal(seen.receipts.length, 2);
-    assert.deepEqual(seen.receipts.map((c) => c.task_type).sort(), ["bugfix", "other"]);
+    assert.equal(seen.receipts.length, 4);
+    assert.deepEqual(seen.receipts.map((c) => c.task_type).sort(), ["bugfix", "marketing", "other", "writing"]);
     assert.equal(seen.outcomes.length, 1);
-    assert.match(r1.err, /outside a git repo[^\n]*: 1/);
-    assert.ok(!JSON.stringify(seen).match(/TOPSECRET|secret-project|hello there|poem/));
+    assert.match(r1.err, /everyday sessions[^\n]*: 2/);
+    const payload = JSON.stringify(seen);
+    assert.ok(!payload.match(/TOPSECRET|secret-project|hello there|poem|Acme|acme|Globex|outreach|john@/i), "no prompt text, names or addresses are sent");
+    const everyday = seen.receipts.filter((c) => c.variant === "normal");
+    assert.equal(everyday.length, 2);
+    for (const c of everyday) { assert.equal(c.self_outcome, "unknown"); assert.ok(!c.repo_hash && !c.scope); }
     const r2 = await runCli(args, env);
     assert.equal(r2.code, 0, r2.err);
-    assert.equal(seen.receipts.length, 2, "second run must not resend");
+    assert.equal(seen.receipts.length, 4, "second run must not resend");
     assert.equal(seen.devices, 1);
   } finally { srv.close(); }
 });
@@ -140,7 +152,7 @@ test("batch path: one request carries all cards; a deferral is retried; old serv
     try {
       const r = await runCli(["import", "--contribute", "--all", "--yes", "--gap-ms=0"], { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: url });
       assert.equal(r.code, 0, r.err);
-      assert.equal(seen.receipts.length, 2, JSON.stringify(opts) + r.err);
+      assert.equal(seen.receipts.length, 4, JSON.stringify(opts) + r.err);
       assert.equal(seen.outcomes.length, 1);
       if (!opts.noBatch) assert.ok(seen.batches >= 1);
       else assert.equal(seen.batches, 0);

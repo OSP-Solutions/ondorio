@@ -30,6 +30,25 @@ export const TASK_RULES = [
   ["bugfix", /\b(fix|bug|broken|crash|error|exception|fails?|failing|not working|doesn'?t work|regression|wrong)\b/i],
   ["feature", /\b(add|implement|build|create|make|support|new|introduce|allow)\b/i],
 ];
+// Everyday (non-code) domains: same vocabulary as the server taxonomy. Business-development work (outreach, partnerships, pitches,
+// proposals, sales, leads) is filed under "marketing" or "legal-finance"; no match means "other". Rules are keyword-only and local.
+export const NORMAL_RULES = [
+  ["translation", /\b(translat\w*|localiz\w*|localis\w*)\b/i],
+  ["legal-finance", /\b(contract\w*|nda|legal|lawyer|tax\w*|invoice\w*|budget\w*|accounting|bookkeeping|payroll|terms and conditions|privacy policy|quote|business plan)\b/i],
+  ["career", /\b(resume|cv|cover letter|interview\w*|job search|salary|linkedin profile|recruit\w*|hiring)\b/i],
+  ["education", /\b(teach\w*|learn\w*|student\w*|lesson\w*|tutor\w*|quiz\w*|study|exam\w*|homework|explain)\b/i],
+  ["data", /\b(csv|spreadsheet|excel|dataset|rows|columns|sql|json|extract (the )?data|clean(ing)? (the )?data)\b/i],
+  ["support", /\b(customer (support|service|reply)|ticket\w*|complaint\w*|helpdesk|reply to (the )?(customer|client|user))\b/i],
+  ["marketing", /\b(marketing|campaign\w*|brand\w*|advert\w*|promo\w*|seo|landing page|newsletter|social media|outreach|partnership\w*|prospect\w*|leads?|lead gen\w*|pitch\w*|proposal\w*|sales|deal|investor\w*|b2b|go.to.market|cold (email|call)\w*)\b/i],
+  ["design", /\b(design\w*|logo|mockup\w*|wireframe\w*|naming|brand name|ui|ux)\b/i],
+  ["operations", /\b(process\w*|policy|policies|procedure\w*|meeting\w*|sop|workflow\w*|compliance|onboarding|vendor\w*|procurement)\b/i],
+  ["analysis", /\b(analy[sz]\w*|assess\w*|evaluat\w*|pros and cons|trade.?offs?|root cause|forecast\w*|decide|decision)\b/i],
+  ["planning", /\b(plan\w*|schedule\w*|roadmap\w*|strategy|itinerary|organi[sz]e)\b/i],
+  ["research", /\b(research\w*|find out|look up|investigate|sources|literature|compare|competitor\w*|market)\b/i],
+  ["writing", /\b(write|writing|draft\w*|essay|article|blog|post|email|letter|summar\w*|rewrite|proofread|edit|poem|story)\b/i],
+  ["personal", /\b(travel|recipe\w*|trip|vacation|gift|workout|family|friend\w*|shopping)\b/i],
+];
+export const classifyNormal = (t) => { for (const [k, re] of NORMAL_RULES) if (re.test(t)) return k; return "other"; };
 export const classifyPrompt = (t) => { for (const [k, re] of TASK_RULES) if (re.test(t)) return k; return undefined; };
 const sizeFromTokens = (n) => (n < 15000 ? "S" : n < 60000 ? "M" : n < 200000 ? "L" : "XL");
 const median = (a) => { if (!a.length) return undefined; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -114,7 +133,7 @@ export async function scan({ home = os.homedir(), since = 0, exclude = [], withG
     const ev = withGit ? gitEvidence(s.cwd, s.start, s.end) : { isRepo: false };
     s.git = ev;
     s.variant = ev.isRepo ? "code" : "normal";
-    s.task = s.variant === "code" ? classifyPrompt(s.prompt) : undefined;
+    s.task = s.variant === "code" ? classifyPrompt(s.prompt) : classifyNormal(s.prompt);
     s.prompt = undefined; // the prompt is never kept past classification
     s.project = project;
     sessions.push(s);
@@ -136,7 +155,7 @@ export function summarize(sessions) {
   return {
     sessions: sessions.length, code: sessions.filter((s) => s.variant === "code").length, normal: sessions.filter((s) => s.variant === "normal").length,
     first: dates.length ? new Date(dates[0]).toISOString().slice(0, 10) : null, last: dates.length ? new Date(dates[dates.length - 1]).toISOString().slice(0, 10) : null,
-    by_model: group((s) => s.model), by_task: group((s) => s.variant === "code" ? (s.task || "unclassified") : "non-code (no git repo)"),
+    by_model: group((s) => s.model), by_task: group((s) => s.variant === "code" ? (s.task || "unclassified") : "everyday: " + (s.task || "other")),
   };
 }
 
@@ -163,10 +182,11 @@ const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ 
 const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
 
 export function buildCard(s, salt) {
-  if (s.variant !== "code") return null; // sessions outside a git repo are not contributed (no way to verify what landed)
-  const card = { v: 2, variant: "code", task_type: s.task || "other", model: s.model, harness: "claude-code", tokens: s.tok, measured: ["tokens"],
+  const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: "claude-code", tokens: s.tok, measured: ["tokens"],
     occurred_at: new Date(Math.floor(s.start / 86400000) * 86400000).toISOString(), self_outcome: "unknown" };
-  if (s.active >= 10) { card.duration_s = Math.min(s.active, 30 * 86400); card.measured.push("duration"); }
+  if (s.active >= 10) { base.duration_s = Math.min(s.active, 30 * 86400); base.measured.push("duration"); }
+  if (s.variant !== "code") return base; // everyday sessions: enums and numbers only, no repo, no scope, nothing to verify against git
+  const card = base;
   if (s.git.remote) card.repo_hash = createHmac("sha256", salt).update(s.git.remote).digest("hex").slice(0, 32);
   if (s.git.commits) { card.self_outcome = "success"; if (s.git.scope?.files) card.scope = s.git.scope; }
   if (!card.scope) card.size = sizeFromTokens(s.tok.out);
@@ -217,8 +237,9 @@ export async function run({ opt, rest, deps, out }) {
 
   const state = readState();
   const fresh = sessions.filter((s) => !state.sessions[s.sid]);
-  const eligible = fresh.filter((s) => s.variant === "code");
-  const notRepo = fresh.length - eligible.length, other = eligible.filter((s) => !s.task).length;
+  const eligible = fresh;
+  const codeN = eligible.filter((s) => s.variant === "code").length, everydayN = eligible.length - codeN;
+  const otherN = eligible.filter((s) => (s.variant === "code" ? !s.task : s.task === "other")).length;
   const all = flag("all");
   const MAX = 300; // without --all: one run up to the server's hourly import budget (300 per device)
   const perHour = Math.min(300, Math.max(1, Number(opt("per-hour")) || 300)); // only used if the server has no batch endpoint
@@ -226,11 +247,12 @@ export async function run({ opt, rest, deps, out }) {
   let batch = all ? eligible : eligible.slice(0, MAX);
   console.error(`\nContribution: ${eligible.length} sessions can be sent as anonymous cards.`);
   console.error(`  already sent earlier: ${sessions.length - fresh.length}`);
-  console.error(`  not sent, outside a git repo (nothing to verify): ${notRepo}`);
-  console.error(`  sent with task type "other" (no keyword match, so the type is not guessed): ${other}`);
+  console.error(`  coding sessions (in a git repo, outcome checked from git): ${codeN}`);
+  console.error(`  everyday sessions (no git repo; task type only, outcome unknown, no weight): ${everydayN}`);
+  console.error(`  of these sent with task type "other" (no keyword match, so the type is not guessed): ${otherN}`);
   if (!batch.length) return 0;
   console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
-  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote, whether work landed.\nNever sent: prompts, file or project names, repo names, branch names, commit messages, code. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
+  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote (coding sessions only), whether work landed.\nNever sent: prompts, names of people or companies, file or project names, repo names, branch names, commit messages, code, anything you typed. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
   if (all && batch.length > MAX) console.error(`\n--all: ${batch.length} cards, sent in batches of ${CHUNK}. The server accepts ${MAX} imported cards per hour per device, so this will pause and resume by itself; Ctrl-C is safe and re-running resumes where it stopped.`);
   else if (eligible.length > MAX) console.error(`\nThis run sends the first ${MAX} (the server's hourly import budget). Use --all to send everything (it waits for the budget), or re-run in an hour.`);
   if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
