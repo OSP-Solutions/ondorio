@@ -460,8 +460,8 @@ const HELP = `ondorio <command>
   preflight <task_type> [stack,comma,list] [size] [--variant=code|normal] [--subtype=<kind>]
   receipt             read a JSON task card from stdin, submit it
   settle [--quiet]    verify pending receipts from git/CI and report
-  import [--json] [--since=YYYY-MM-DD] [--exclude=<text>] [--contribute [--yes]]
-                      local report on your past Claude Code sessions (nothing is sent); --contribute shows the anonymous cards and asks first
+  import [--json] [--source=claude|codex|all] [--since=YYYY-MM-DD] [--exclude=<text>] [--contribute [--all] [--yes]]
+                      local report on your past Claude Code and Codex sessions (nothing is sent); --contribute shows the anonymous cards and asks first; --all sends everything in batches
   mcp                 run as stdio MCP server
 env: ONDORIO_API, ONDORIO_KEY, ONDORIO_MODE=off|cards, ONDORIO_NO_USAGE=1 (do not read token counts from the local Claude Code log)`;
 

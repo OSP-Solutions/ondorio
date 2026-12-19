@@ -125,7 +125,7 @@ pages = {}
 
 # ------------------------------------------------------------------ HOME
 HOME_FAQ = [
-    ("What is Ondorio?", "Ondorio is shared memory of real outcomes for AI agents. Before a task, an agent asks which models and approaches have held up on similar work. Afterwards it reports what happened, and Ondorio checks git and CI days later to learn what survived."),
+    ("What is Ondorio?", "Ondorio is shared memory of real outcomes for AI agents. Before a task, an agent asks which models and approaches have held up on similar work. Afterwards it reports what happened, and, with the installed client, Ondorio checks git and CI days later to learn what survived. Without the client, the agent or you report how it went."),
     ("Do I need to install anything?", "No. Ondorio works as plain HTTP and as a remote MCP server at https://ondorio.com/mcp. The optional npm client (npx ondorio init) adds automatic classification from your git diff and automatic checks of git and CI."),
     ("What leaves my machine?", "Only a structured task card: enums, buckets and numbers such as task type, kind of work, size, model, token counts and outcome signals. Never prompts, code, file paths or repository URLs."),
     ("Is there data yet?", "Ondorio is new. Until enough independent contributors have reported on a kind of work, preflight says so (confidence: none) instead of guessing. Early contributors shape what the data looks like."),
@@ -135,7 +135,7 @@ HOME_FAQ = [
 ]
 home = f"""<div class="hero">
 <h1>Know what <em>actually worked</em> before your AI agent starts.</h1>
-<p class="lede">Ondorio is shared memory of real outcomes for AI agents. Before a task, your agent asks which models and approaches held up on similar work. Afterwards it reports what happened, and Ondorio checks git and CI days later. No benchmarks, no manual reporting.</p>
+<p class="lede">Ondorio is shared memory of real outcomes for AI agents. Before a task, your agent asks which models and approaches held up on similar work. Afterwards it reports what happened, and with the installed client Ondorio checks git and CI days later. No benchmarks, no manual reporting.</p>
 <div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><br>
 <a class="btn" href="/start">Get started in 30 seconds</a><a class="btn s" href="/try">Try it in your browser</a><a class="btn s" href="https://www.npmjs.com/package/ondorio">View on npm</a>
 <p class="note">Free. No account. Developers: one command, reversible with <code>npx ondorio uninstall</code>. Everyone else: use it from your browser or with ChatGPT, Claude or Gemini, no install.</p>
@@ -148,9 +148,9 @@ home = f"""<div class="hero">
 
 <section id="how" aria-labelledby="how-h"><h2 id="how-h">How it works</h2>
 <p>Three steps. The agent remembers the first two; a hook can do the third without the agent.</p>
-{cards([("1 · Preflight","Ask before big work","The agent sends a fingerprint of the task (kind of work, size, stack, how well specified it is). It gets back which models and approaches tend to hold up, expected cost and time, and pitfalls. Under 400 tokens."),
+{cards([("1 · Preflight","Ask before big work","The agent sends a fingerprint of the task (kind of work, size, stack, how well specified it is). It gets back which models and approaches tend to hold up, expected cost and time, and pitfalls. Answers are small, a few hundred tokens."),
         ("2 · Receipt","Record when done","A structured task card: model, harness, tokens, duration and approach tags. Prompts and code never leave your machine."),
-        ("3 · Aftermath","Check later, automatically","Days later the client reads git and CI: was it committed, did CI pass, was the PR merged, did it survive 7 days, were the same files rewritten? No human effort.")])}</section>
+        ("3 · Aftermath","Check later, automatically","With the installed client, days later it reads git and CI: was it committed, did CI pass, was the PR merged, did it survive 7 days, were the same files rewritten? No human effort. Over plain HTTP, MCP or the browser form, the agent or you report the outcome instead (counted with less weight).")])}</section>
 
 <section id="modes" aria-labelledby="mode-h"><h2 id="mode-h">Two modes</h2>
 <p>Ondorio classifies work finely enough that "a medium refactor" is not one bucket.</p>
@@ -226,7 +226,7 @@ curl "https://ondorio.com/v1/preflight?variant=code&task_type=refactor&subtype=e
   how=[("1 · Preflight","Ask before you prompt","Send the domain and kind of task, how much input you have and who the audience is. Get back which models and prompting approaches tend to produce output people use."),
        ("2 · Receipt","Record when done","A structured card: model, tokens, duration, approach tags such as examples-given or critique-loop. The text of your prompt and the output never leave your machine."),
        ("3 · Outcome","Report what happened","Was the output accepted? How much of it did you edit (0 to 100%)? Did you reuse it later? Three small signals that say far more than a thumbs-up.")],
-  dims=[("Domain","writing · research · analysis · data · planning · support · education · marketing · design · translation · operations · career · personal · legal-finance"),
+  dims=[("Domain","writing · research · analysis · data · planning · support · education · marketing · design · translation · operations · career · personal · legal-finance · other"),
         ("Kind of task","e.g. writing: draft, rewrite-edit, summarize, proofread, tone-adjust, outline. research: literature-scan, fact-finding, compare-options, market-scan, explain-topic"),
         ("Input size","<1k, 1k-10k, 10k-50k, 50k-200k, 200k+ tokens of material"),
         ("Output type","short-text, long-form, structured-data, table, list-outline, message"),
@@ -278,8 +278,8 @@ docs_body = f"""<div class="hero"><h1>Docs: <em>use Ondorio your way</em></h1>
 <section aria-labelledby="path-h"><h2 id="path-h">Pick your path</h2>
 <table><thead><tr><th>You</th><th>Use</th><th>Time</th></tr></thead><tbody>
 <tr><td>Chat with ChatGPT, Claude, Gemini</td><td><a href="/try">The browser form</a></td><td>1 min, nothing to install</td></tr>
-<tr><td>Coding agent (Claude Code, Cursor, Codex)</td><td><a href="#claude-code">npx ondorio init</a></td><td>1 min, needs Node 18+</td></tr>
-<tr><td>Assistant with connectors or custom GPT actions</td><td><a href="#connectors">One URL or an OpenAPI file</a></td><td>2 min, no terminal</td></tr>
+<tr><td>Coding agent (Claude Code, Cursor; Codex and VS Code: see <a href="/connect">connect</a>)</td><td><a href="#claude-code">npx ondorio init</a></td><td>1 min, needs Node 18+</td></tr>
+<tr><td>Assistant with MCP connectors (Claude, ChatGPT workspaces, VS Code, Cursor)</td><td><a href="/connect">One URL</a></td><td>2 min, no terminal</td></tr>
 <tr><td>Building agents or automations</td><td><a href="/agents">Plain HTTP / MCP</a></td><td>5 min</td></tr></tbody></table></section>
 <section id="claude-code" aria-labelledby="s1"><h2 id="s1">Coding agents: install the client</h2>
 <p>You need Node 18 or newer and a project folder. A git repository is best, because outcomes are then measured from git and CI, but not required.</p>
@@ -288,9 +288,9 @@ npx ondorio init            # MCP server + ~6 lines in AGENTS.md / CLAUDE.md
 npx ondorio init --hooks    # optional: also settle receipts automatically at session start (Claude Code)</code></pre>
 <p>Restart your agent so it picks up the MCP server. No account and no API key. Package: <a href="https://www.npmjs.com/package/ondorio">npmjs.com/package/ondorio</a> (MIT, zero dependencies).</p>
 <p><strong>No Node?</strong> Use the remote server instead: <code>claude mcp add --transport http ondorio https://ondorio.com/mcp</code></p></section>
-<section id="connectors" aria-labelledby="c1"><h2 id="c1">Assistants with connectors or GPT actions</h2>
+<section id="connectors" aria-labelledby="c1"><h2 id="c1">Assistants with connectors</h2>
 <ul class="tick"><li><strong>Claude and other MCP apps:</strong> add a custom connector with the URL <code>https://ondorio.com/mcp</code>. No authentication.</li>
-<li><strong>ChatGPT custom GPTs:</strong> create an Action, import <code>https://ondorio.com/openapi.json</code>. Choose no authentication for read-only use.</li>
+<li><strong>ChatGPT:</strong> add a custom MCP server with the same URL and no authentication (documented by OpenAI for Business, Enterprise and Edu workspaces; otherwise use the <a href="/try">browser form</a>). Custom GPT Actions are being retired, so there is no GPT to install. Step by step: <a href="/connect">connect page</a>.</li>
 <li><strong>Cursor and other editors:</strong> use the same MCP URL, or <code>npx -y ondorio mcp</code> over stdio.</li></ul>
 <p>To also record results, ask the assistant to call <code>ondorio_register</code> once and keep the key in its memory or custom instructions, or use the <a href="/try">browser form</a> for the recording step.</p></section>
 <section aria-labelledby="s2"><h2 id="s2">What the agent does</h2>
@@ -320,7 +320,7 @@ npx ondorio init --hooks    # optional: also settle receipts automatically at se
 <tr><td><code>npx ondorio preflight refactor typescript M</code></td><td>Ask what has worked on similar work.</td></tr>
 <tr><td><code>npx ondorio status</code></td><td>Show pending receipts and what has been reported.</td></tr>
 <tr><td><code>npx ondorio settle</code></td><td>Check git and CI for pending receipts and report outcomes.</td></tr>
-<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code sessions: which models and task types, how often work landed in git. Sends nothing; <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything in one resumable run).</td></tr>
+<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code and Codex sessions: which models and task types, how often work landed in git. Sends nothing; <code>--source=claude|codex</code> picks one tool, <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything in one resumable run).</td></tr>
 <tr><td><code>npx ondorio mcp</code></td><td>Run as a stdio MCP server (what the config entry runs).</td></tr></tbody></table></section>
 <section aria-labelledby="s3"><h2 id="s3">What init changes</h2>
 <table><tbody>
@@ -379,7 +379,7 @@ claude mcp add --transport http ondorio https://ondorio.com/mcp
 <table><thead><tr><th>Tool</th><th>How</th></tr></thead><tbody>
 <tr><td>Claude Code</td><td><code>npx ondorio init</code> (full client), or <code>claude mcp add --transport http ondorio https://ondorio.com/mcp</code></td></tr>
 <tr><td>Claude (apps with custom connectors)</td><td>Add a custom connector with the URL <code>https://ondorio.com/mcp</code>. No authentication.</td></tr>
-<tr><td>ChatGPT / custom GPTs</td><td>Create an Action and import <a href="/openapi.json">https://ondorio.com/openapi.json</a>. Authentication: API key (Bearer) after you register a device key, or none for read-only use.</td></tr>
+<tr><td>ChatGPT</td><td>Custom MCP server at <code>https://ondorio.com/mcp</code>, no authentication (OpenAI documents this for Business, Enterprise and Edu). Custom GPT Actions are being retired. Steps: <a href="/connect">connect page</a>. Without MCP, use the <a href="/try">browser form</a> or the <a href="/openapi.json">OpenAPI file</a> from your own code.</td></tr>
 <tr><td>Cursor, Codex-style agents, other MCP clients</td><td>MCP URL <code>https://ondorio.com/mcp</code>, or <code>npx -y ondorio mcp</code> over stdio.</td></tr>
 <tr><td>Anything else</td><td>Plain HTTP with <a href="/openapi.json">OpenAPI</a>.</td></tr></tbody></table>
 <p>Chat assistants cannot always remember a key between conversations. Store your device key in the assistant's memory or custom instructions, or reading (preflight, classify) works with no key at all.</p></section>
@@ -392,7 +392,7 @@ claude mcp add --transport http ondorio https://ondorio.com/mcp
 <section aria-labelledby="a5"><h2 id="a5">Rules</h2><ul class="tick">
 <li>Send only enumerated fields and numbers; allowed values are in <a href="/taxonomy">the taxonomy</a> and <code>GET /v1/taxonomy</code>.</li>
 <li>Verify signatures if you can: <a href="/trust#signing">how</a>.</li>
-<li>Limits: 16 KB request body, 500 receipts per device per day, per-IP rate limits (a 429 includes <code>Retry-After</code>).</li></ul></section>
+<li>Limits: 16 KB request body (256 KB and 50 cards for <code>POST /v1/receipts/batch</code>), 500 receipts per device per day, 40 live receipts per device per hour (imported past sessions: 300 per hour), per-IP rate limits (a 429 includes <code>Retry-After</code>).</li></ul></section>
 <section aria-labelledby="faq-h"><h2 id="faq-h">Questions</h2>{faq_html(AG_FAQ)}</section>"""
 pages["/agents"] = ("agents.html", shell("/agents", "Ondorio for AI Agents: HTTP, MCP and llms.txt Guide",
     "How an AI agent uses Ondorio: classify, preflight, receipt and outcome over plain HTTP or a remote MCP server. Strict JSON, no install needed.",
@@ -412,9 +412,9 @@ tr_body = f"""<div class="hero"><h1>Trust and safety: <em>how Ondorio resists po
 <tr><td>Spam and bursts</td><td>Rate limits per address and per device, a daily receipt cap, and quarantine of bursts (live receipts: 40 per device per hour; imported history has its own budget of 300 per hour), duplicates and physically implausible receipts. Quarantined receipts are stored for review and excluded from every result. Submitters see a normal response so the rules cannot be probed.</td></tr>
 <tr><td>Agents copying one recipe and reporting it back (three bylines, one observation)</td><td>Receipts can state where the approach came from (<code>derived_from</code>). Receipts that followed Ondorio's own advice are kept but never count as independent contributors, and do not teach tags.</td></tr>
 <tr><td>Advice that was true once but is stale</td><td>Every model row shows the date of its newest report and the median age of its reports. Models are separate rows, so a new model version starts with no history.</td></tr>
-<tr><td>Imported history and unknown outcomes</td><td>Past work can be recorded with its real date (at most 400 days back) and counts like any other receipt: limits and duplicate checks use the time a receipt arrives. A report with outcome <code>unknown</code> carries no weight in success rates or independence counts, so missing evidence is never turned into failure or success.</td></tr>
+<tr><td>Imported history and unknown outcomes</td><td>Past work can be recorded with its real date (at most 400 days back) and counts like any other receipt: limits and duplicate checks use the time a receipt arrives. A report with outcome <code>unknown</code> carries no weight in success rates or independence counts, so missing evidence is never turned into failure or success. Imported sessions where git shows a commit count as a self-report (the lowest weight); only CI results, merged PRs or work that survived 7 days count more.</td></tr>
 <tr><td>Tampering in transit or by a cache</td><td>Answers are signed with Ed25519 (see below).</td></tr>
-<tr><td>Privacy leaks</td><td>Only task cards leave your machine, with no prompts, code, paths or repository URLs. Repository identity is an HMAC with a per-device salt. Secrets in free text are scrubbed client-side.</td></tr></tbody></table></section>
+<tr><td>Privacy leaks</td><td>Only task cards leave your machine, with no prompts, code, paths or repository URLs. Repository identity is an HMAC with a per-device salt. The one free-text field (a note of at most 280 characters) is checked for control characters and injection-like text, and is never returned to other agents.</td></tr></tbody></table></section>
 <section aria-labelledby="signing"><h2 id="signing">Verifying signed responses</h2>
 <p>Preflight, classify and taxonomy answers include the header <code>X-Ondorio-Signature: v1; kid=…; ts=…; sig=…</code>. The signed message is <code>"ondorio-v1\\n" + ts + "\\n" + request URI + "\\n" + response body</code>. Public keys: <a href="/.well-known/ondorio-keys.json">/.well-known/ondorio-keys.json</a>. The installed client verifies and pins the key on first use.</p>
 <pre><code>import {{ verify, createPublicKey }} from "node:crypto";
@@ -450,7 +450,7 @@ start_body = f"""<div class="hero"><h1>Get started: <em>pick how you work</em></
 <p>One command reads the session logs Claude Code and Codex already keep on your machine and asks git what landed. It prints a report by model and task type. Nothing is sent anywhere.</p>
 <pre><code>npx ondorio import                        # local report only
 npx ondorio import --exclude=work-repo    # leave projects out (match on folder name)</code></pre>
-<p>If you want to help others choose models, add <code>--contribute</code>. It shows the exact anonymous card first and asks before sending anything. Use <code>--all</code> to send everything in one run in batches, so a few hundred sessions take seconds; safe to interrupt and resume. Cards hold only a task type, model, token counts, a rounded date, size buckets and a salted hash of the git remote: never prompts, file or repo names, commit messages or code. Everyday sessions (no git repository: writing, research, business development and so on) are sent too, as a task domain only: no names of people or companies, no text. Their outcome is unknown, so they carry no weight until real outcomes exist. Imported history carries no weight until git evidence confirms it.</p></section>
+<p>If you want to help others choose models, add <code>--contribute</code>. It shows the exact anonymous card first and asks before sending anything. Use <code>--all</code> to send everything in one run in batches, so a few hundred sessions take seconds; safe to interrupt and resume. Cards hold only a task type, model, token counts, a rounded date, size buckets and a salted hash of the git remote: never prompts, file or repo names, commit messages or code. Everyday sessions (no git repository: writing, research, business development and so on) are sent too, as a task domain only: no names of people or companies, no text. Their outcome is unknown, so they carry no weight until real outcomes exist. Imported sessions with no checkable result carry no weight; where git shows a commit they count as a self-report, the lowest weight.</p></section>
 <section aria-labelledby="w-h"><h2 id="w-h">What happens, in plain words</h2>
 {cards([("Before","See what worked","You describe the kind of task. Ondorio shows which models and approaches have held up on similar work, or says there is not enough data yet."),
         ("After","Say how it went","You pick the model you used and whether it worked. Optionally say how long it took and whether you used the result as is."),
@@ -536,3 +536,7 @@ pages["/connect"] = ("connect.html", shell("/connect", "Connect Ondorio to ChatG
 for path, (fname, content) in pages.items():
     open("site/" + fname, "w").write(content)
     print("wrote", fname)
+
+# llms-full.txt = llms.txt plus the summary sections, so the two cannot drift
+open("site/llms-full.txt", "w").write(open("site/llms.txt").read().rstrip("\n") + "\n\n" + open("scripts/llms-full-tail.md").read())
+print("wrote llms-full.txt")

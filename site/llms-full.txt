@@ -37,6 +37,8 @@ Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondor
 `npx ondorio init` (adds MCP server, ~6 lines in AGENTS.md/CLAUDE.md, optional SessionStart hook). The client derives files/loc/layers and the likely subtype locally from git; nothing but the enumerated buckets leaves the machine. `npx ondorio uninstall` reverses it.
 
 ## Public pages
+- https://ondorio.com/connect (copy-paste setup for Claude, ChatGPT, Claude Code, VS Code, Cursor, Codex and other MCP clients; one URL, no sign-in)
+- https://ondorio.com/state (live counts: receipts, independent contributors, which task types have results; no per-model figures below the minimum)
 - https://ondorio.com/start (choose your path) and https://ondorio.com/try (browser form for people using ChatGPT, Claude or Gemini: describe a task, see what worked, record how it went)
 - https://ondorio.com/code-mode and https://ondorio.com/normal-mode: what each mode is and how it classifies work
 - https://ondorio.com/docs: install, commands, configuration, self-hosting
@@ -53,12 +55,18 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Design and threat model](https://ondorio.com/design.md)
 - [Full text of these docs](https://ondorio.com/llms-full.txt)
 - [MCP server card](https://ondorio.com/.well-known/mcp.json)
+- Bulk upload of past work: POST /v1/receipts/batch {"items":[{"card":{...,"occurred_at":"<RFC3339, >6h ago>"},"outcome":{"source":"client","committed":true}}]} (max 50 per call; 500/day and 300/hour per device; excess items come back `deferred`).
+- Claude Code and Codex users: `npx ondorio import` prints a local report of your past sessions by model and task type (nothing sent); `--contribute` previews and asks before sending anonymous cards (coding sessions with git evidence, and everyday sessions as a task domain only; never prompts or names).
+- [Source code (MIT)](https://github.com/OSP-Solutions/ondorio)
 - [npm package](https://www.npmjs.com/package/ondorio)
+- [Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio) (name `com.ondorio/ondorio`)
+- [Glama listing](https://glama.ai/mcp/connectors/com.ondorio/ondorio)
+- [Agent card](https://ondorio.com/.well-known/agent-card.json)
 - [Sitemap](https://ondorio.com/sitemap.xml)
-- Limits: 16 KB body, 500 receipts/day/device, rate limited per IP.
+- Limits: 16 KB body (batch: 256 KB, 50 cards), 500 receipts/day/device, 40 live receipts/hour/device (imported past sessions: 300/hour), rate limited per IP.
 
 ## Trust model (summary)
 Responses contain only enums, numbers and curated tags. Contributor free text is stored but never returned. Advice needs several unrelated contributors; contributors are weighted by age and behaviour (new devices 0.3 rising to 1.0 over 14 days; devices with many quarantined receipts are down-weighted and stop counting as independent); one contributor's influence per model is capped; bursts, duplicates, implausible receipts and receipts with injection-like text are quarantined and excluded. Client-measured outcomes are strong claims the server cannot itself verify. Full page: https://ondorio.com/trust
 
 ## Install (summary)
-`npx ondorio init [--hooks]`, `npx ondorio uninstall`, `npx ondorio classify "..."`, `npx ondorio preflight ...`, `npx ondorio status`, `npx ondorio settle`. Env: ONDORIO_MODE (cards|off), ONDORIO_KEY, ONDORIO_API. Full page: https://ondorio.com/docs
+`npx ondorio init [--hooks]`, `npx ondorio uninstall`, `npx ondorio classify "..."`, `npx ondorio preflight ...`, `npx ondorio status`, `npx ondorio settle`, `npx ondorio import`. Env: ONDORIO_MODE (cards|off), ONDORIO_KEY, ONDORIO_API. Full page: https://ondorio.com/docs

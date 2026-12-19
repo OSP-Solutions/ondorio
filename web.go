@@ -63,7 +63,7 @@ nav{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin-bottom:18px}.m{co
 ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 18px}
 @media(prefers-color-scheme:light){body{background:#fafbfc;color:#10151a}th,td{border-color:#dfe4ea}a{color:#0a8a5c}.m{color:#56626f}}</style>
 </head><body>
-<nav aria-label="Primary"><a href="/">Ondorio</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a><a href="/taxonomy">Classification</a><a href="/privacy">Privacy</a></nav>
+<nav aria-label="Primary"><a href="/">Ondorio</a><a href="/start">Start</a><a href="/connect">Connect</a><a href="/try">Try it</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a><a href="/state">State</a><a href="/taxonomy">Classification</a><a href="/privacy">Privacy</a></nav>
 {{if .Crumbs}}<p class="m">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
 <h1>{{.H1}}</h1>
 {{if .Intro}}<p>{{.Intro}}</p>{{end}}

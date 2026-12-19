@@ -1,5 +1,7 @@
 # Consistency audit: marketing pages, SEO, docs, code (2026-12-19)
 
+Status: text fixes A1-A9, B1, B4, G8 applied (not A10, A11, A12 code part, G1-G7).
+
 Checked: every page in `site/`, `llms.txt`, `llms-full.txt`, `openapi.json`, `.well-known/*`, READMEs, client help, registry/package metadata, against the Go server and Node client. Nothing in this file has been changed yet; each item has a proposal. "Decision" items need you.
 
 ## A. Disagreements (docs or pages say one thing, code does another)

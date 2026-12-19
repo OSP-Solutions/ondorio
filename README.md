@@ -1,11 +1,13 @@
 # Ondorio
 
-Real-world outcome data for AI coding agents: **preflight** (what works), **receipt** (what I did), **aftermath** (what survived, verified from git/CI days later). See [DESIGN.md](DESIGN.md).
+Real-world outcome data for AI agents, for coding and everyday work: **preflight** (what works), **receipt** (what I did), **aftermath** (what survived, verified from git/CI days later). See [DESIGN.md](DESIGN.md).
 
 Domain: ondorio.com · Server: Go + SQLite (17 MB image) · Client: zero-dependency Node (`client/`) · Site: `site/` (embedded in the server binary).
 
 ## Use it
 - **Installed:** `npx ondorio init [--hooks]` (reverse with `npx ondorio uninstall`)
+- **Connect an assistant:** one URL, no sign-in, `https://ondorio.com/mcp`; per-client steps at https://ondorio.com/connect (Claude, ChatGPT workspaces, Claude Code plugin, VS Code, Cursor, Codex, Zed, Cline)
+- **Your past sessions:** `npx ondorio import` (local report on Claude Code and Codex logs; `--contribute` previews anonymous cards and asks first)
 - **No install:** plain HTTP or remote MCP at `https://ondorio.com/mcp` — see [site/llms.txt](site/llms.txt) and [site/openapi.json](site/openapi.json)
 
 ## Run the server
@@ -24,8 +26,11 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 - `/admin` (token-guarded; unset `ONDORIO_ADMIN_TOKEN` = 404): **Overview** (funnel, channels, readiness, code vs normal), **Traffic** (errors, rejects, latency, agents, CSV export) and **Product data** (classes, models, data quality, outcomes, quarantine). Add `?ref=<tag>` to any link you share to see where visitors come from; referring sites appear as `via:host`. No raw IPs or query strings are stored.
 - Search Console: set `ONDORIO_GSC_TOKEN` in the server `.env`, recreate the container, verify, then submit `https://ondorio.com/sitemap.xml`.
 
-## Importing past Claude Code sessions
-`scripts/import-claude-sessions.js` turns local session logs into anonymous task cards (dry run by default, `--push` to send, paced under the server's import budget of 300 receipts per hour; live receipts keep the stricter 40 per hour limit). Prompts are classified by a local Ondorio server and never leave the machine; git evidence (your commits during the session) provides scope and a committed outcome. See the header of the script.
+## Importing past sessions
+`npx ondorio import` reads Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`) logs on your machine and prints a report by model and task type; nothing is sent. `--contribute` previews the exact anonymous cards and asks first; `--all` sends them in batches of 25 to `POST /v1/receipts/batch` (resumable). Everyday (non-git) sessions are sent as a task domain only. Imported cards have their own budget (300 per device per hour, 500 per day); live receipts keep the stricter 40 per hour. Sessions with no checkable result carry no weight; a commit found in git counts as a self-report. Maintainers' bulk tool: `scripts/import-claude-sessions.js` (see its header).
+
+## Public pages
+`/connect` (setup per client), `/state` (live counts and which task types have results; never per-model figures below the minimum), `/start`, `/try`, `/code-mode`, `/normal-mode`, `/docs`, `/agents`, `/trust`, `/taxonomy`.
 
 ## Deploy (single host with Docker)
 See [DEPLOY.md](DEPLOY.md).

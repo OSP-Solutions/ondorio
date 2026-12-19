@@ -63,8 +63,8 @@ button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-rad
 <section aria-labelledby="path-h"><h2 id="path-h">Pick your path</h2>
 <table><thead><tr><th>You</th><th>Use</th><th>Time</th></tr></thead><tbody>
 <tr><td>Chat with ChatGPT, Claude, Gemini</td><td><a href="/try">The browser form</a></td><td>1 min, nothing to install</td></tr>
-<tr><td>Coding agent (Claude Code, Cursor, Codex)</td><td><a href="#claude-code">npx ondorio init</a></td><td>1 min, needs Node 18+</td></tr>
-<tr><td>Assistant with connectors or custom GPT actions</td><td><a href="#connectors">One URL or an OpenAPI file</a></td><td>2 min, no terminal</td></tr>
+<tr><td>Coding agent (Claude Code, Cursor; Codex and VS Code: see <a href="/connect">connect</a>)</td><td><a href="#claude-code">npx ondorio init</a></td><td>1 min, needs Node 18+</td></tr>
+<tr><td>Assistant with MCP connectors (Claude, ChatGPT workspaces, VS Code, Cursor)</td><td><a href="/connect">One URL</a></td><td>2 min, no terminal</td></tr>
 <tr><td>Building agents or automations</td><td><a href="/agents">Plain HTTP / MCP</a></td><td>5 min</td></tr></tbody></table></section>
 <section id="claude-code" aria-labelledby="s1"><h2 id="s1">Coding agents: install the client</h2>
 <p>You need Node 18 or newer and a project folder. A git repository is best, because outcomes are then measured from git and CI, but not required.</p>
@@ -73,9 +73,9 @@ npx ondorio init            # MCP server + ~6 lines in AGENTS.md / CLAUDE.md
 npx ondorio init --hooks    # optional: also settle receipts automatically at session start (Claude Code)</code></pre>
 <p>Restart your agent so it picks up the MCP server. No account and no API key. Package: <a href="https://www.npmjs.com/package/ondorio">npmjs.com/package/ondorio</a> (MIT, zero dependencies).</p>
 <p><strong>No Node?</strong> Use the remote server instead: <code>claude mcp add --transport http ondorio https://ondorio.com/mcp</code></p></section>
-<section id="connectors" aria-labelledby="c1"><h2 id="c1">Assistants with connectors or GPT actions</h2>
+<section id="connectors" aria-labelledby="c1"><h2 id="c1">Assistants with connectors</h2>
 <ul class="tick"><li><strong>Claude and other MCP apps:</strong> add a custom connector with the URL <code>https://ondorio.com/mcp</code>. No authentication.</li>
-<li><strong>ChatGPT custom GPTs:</strong> create an Action, import <code>https://ondorio.com/openapi.json</code>. Choose no authentication for read-only use.</li>
+<li><strong>ChatGPT:</strong> add a custom MCP server with the same URL and no authentication (documented by OpenAI for Business, Enterprise and Edu workspaces; otherwise use the <a href="/try">browser form</a>). Custom GPT Actions are being retired, so there is no GPT to install. Step by step: <a href="/connect">connect page</a>.</li>
 <li><strong>Cursor and other editors:</strong> use the same MCP URL, or <code>npx -y ondorio mcp</code> over stdio.</li></ul>
 <p>To also record results, ask the assistant to call <code>ondorio_register</code> once and keep the key in its memory or custom instructions, or use the <a href="/try">browser form</a> for the recording step.</p></section>
 <section aria-labelledby="s2"><h2 id="s2">What the agent does</h2>
@@ -105,7 +105,7 @@ npx ondorio init --hooks    # optional: also settle receipts automatically at se
 <tr><td><code>npx ondorio preflight refactor typescript M</code></td><td>Ask what has worked on similar work.</td></tr>
 <tr><td><code>npx ondorio status</code></td><td>Show pending receipts and what has been reported.</td></tr>
 <tr><td><code>npx ondorio settle</code></td><td>Check git and CI for pending receipts and report outcomes.</td></tr>
-<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code sessions: which models and task types, how often work landed in git. Sends nothing; <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything in one resumable run).</td></tr>
+<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code and Codex sessions: which models and task types, how often work landed in git. Sends nothing; <code>--source=claude|codex</code> picks one tool, <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything in one resumable run).</td></tr>
 <tr><td><code>npx ondorio mcp</code></td><td>Run as a stdio MCP server (what the config entry runs).</td></tr></tbody></table></section>
 <section aria-labelledby="s3"><h2 id="s3">What init changes</h2>
 <table><tbody>

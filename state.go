@@ -34,7 +34,7 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = append(groups, g)
 	}
-	intro := fmt.Sprintf("%d receipts from %d contributors so far: %d reported live and %d imported from past sessions (imported history carries no weight until git evidence confirms it). %d have an outcome checked from git or CI. %d of %d task types with receipts have enough independent contributors to show results.",
+	intro := fmt.Sprintf("%d receipts from %d contributors so far: %d reported live and %d imported from past sessions (imported history carries no weight until git evidence confirms it). %d have an outcome checked from git. %d of %d task types with receipts have enough independent contributors to show results.",
 		receipts, contributors, live, imported, verified, len(tasks), taskTypes)
 	crumbs := []crumb{{"Ondorio", "/"}, {"State of the data", "/state"}}
 	p := &page{
