@@ -1,7 +1,7 @@
 {
   "name": "Ondorio",
   "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), report what happened (outcome).",
-  "version": "0.2.0",
+  "version": "0.5.1",
   "url": "https://ondorio.com/mcp",
   "transport": "streamable-http",
   "authentication": {"type": "none", "note": "Reading needs no key. Writing needs an anonymous device key from the ondorio_register tool."},

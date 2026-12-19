@@ -434,7 +434,7 @@ func hAgentCard(w http.ResponseWriter, r *http.Request) {
 		"name":               "Ondorio",
 		"description":        "Outcome data for AI agents: ask what worked before a task (preflight), record what was done (receipt), report results later (outcome). Ondorio does not implement A2A task messaging: use the MCP endpoint (POST /mcp, JSON-RPC) or the REST API described by the OpenAPI document.",
 		"url":                "https://ondorio.com/mcp",
-		"version":            "0.3.3",
+		"version":            version,
 		"documentationUrl":   "https://ondorio.com/agents",
 		"provider":           map[string]string{"organization": "Ondorio", "url": "https://ondorio.com"},
 		"capabilities":       map[string]bool{"streaming": false, "pushNotifications": false},

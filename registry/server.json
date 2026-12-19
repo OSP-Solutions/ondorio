@@ -3,7 +3,7 @@
   "name": "com.ondorio/ondorio",
   "title": "Ondorio",
   "description": "Outcome memory for AI agents: ask what worked, record receipts, get git/CI-checked results.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "websiteUrl": "https://ondorio.com",
   "repository": {
     "url": "https://github.com/OSP-Solutions/ondorio",
@@ -28,7 +28,7 @@
     {
       "registryType": "npm",
       "identifier": "ondorio",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "transport": {
         "type": "stdio"
       }

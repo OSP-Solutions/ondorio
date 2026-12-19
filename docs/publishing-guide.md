@@ -49,3 +49,10 @@ Verify: `curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=com
 ---
 ## After each step
 Tell me which one you did. I check admin Channels for `ref:` traffic, verify the listing URL, and add it to the "Where Ondorio is listed" list in docs/launch-posts.md.
+
+## Release checklist (added with 0.5.1)
+
+One version everywhere. `go test` fails (`TestVersionsAgree`) unless all of these match `client/package.json`:
+`const version` in `main.go`, `site/openapi.json` (`info.version`), `site/.well-known/mcp.json`, `registry/server.json` (both places), `plugins/ondorio/.claude-plugin/plugin.json`.
+
+Order: bump all, run Go and client tests, regenerate pages (`python3 scripts/gen_pages.py`), commit and push, deploy the server, then `npm publish` from `client/`, wait for `npm view ondorio version`, then the registry publish from `registry/`.

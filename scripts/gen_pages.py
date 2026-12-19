@@ -278,7 +278,7 @@ docs_body = f"""<div class="hero"><h1>Docs: <em>use Ondorio your way</em></h1>
 <section aria-labelledby="path-h"><h2 id="path-h">Pick your path</h2>
 <table><thead><tr><th>You</th><th>Use</th><th>Time</th></tr></thead><tbody>
 <tr><td>Chat with ChatGPT, Claude, Gemini</td><td><a href="/try">The browser form</a></td><td>1 min, nothing to install</td></tr>
-<tr><td>Coding agent (Claude Code, Cursor; Codex and VS Code: see <a href="/connect">connect</a>)</td><td><a href="#claude-code">npx ondorio init</a></td><td>1 min, needs Node 18+</td></tr>
+<tr><td>Coding agent (Claude Code, Cursor, VS Code, Codex)</td><td><a href="#claude-code">npx ondorio init</a></td><td>1 min, needs Node 18+</td></tr>
 <tr><td>Assistant with MCP connectors (Claude, ChatGPT workspaces, VS Code, Cursor)</td><td><a href="/connect">One URL</a></td><td>2 min, no terminal</td></tr>
 <tr><td>Building agents or automations</td><td><a href="/agents">Plain HTTP / MCP</a></td><td>5 min</td></tr></tbody></table></section>
 <section id="claude-code" aria-labelledby="s1"><h2 id="s1">Coding agents: install the client</h2>
@@ -325,7 +325,7 @@ npx ondorio init --hooks    # optional: also settle receipts automatically at se
 <section aria-labelledby="s3"><h2 id="s3">What init changes</h2>
 <table><tbody>
 <tr><th scope="row">AGENTS.md / CLAUDE.md</th><td>A short block between <code>&lt;!-- ondorio:start --&gt;</code> and <code>&lt;!-- ondorio:end --&gt;</code>. If neither file exists, init creates AGENTS.md plus a CLAUDE.md that only imports it, because Claude Code reads CLAUDE.md.</td></tr>
-<tr><th scope="row">.mcp.json, .cursor/mcp.json</th><td>Adds an <code>ondorio</code> MCP server entry that runs <code>npx -y ondorio mcp</code>.</td></tr>
+<tr><th scope="row">.mcp.json, .cursor/mcp.json, .vscode/mcp.json</th><td>Adds an <code>ondorio</code> MCP server entry that runs <code>npx -y ondorio mcp</code>. The Cursor and VS Code files are only touched if those folders already exist. Codex keeps its servers in one global file, so <code>init</code> only prints the two-line entry to add to <code>~/.codex/config.toml</code> (it never edits files outside your project).</td></tr>
 <tr><th scope="row">.claude/settings.json</th><td>With <code>--hooks</code>: a SessionStart hook running <code>npx -y ondorio settle --quiet</code>.</td></tr>
 <tr><th scope="row">.gitignore</th><td>Adds <code>.ondorio/</code> (pending receipts and backups).</td></tr>
 <tr><th scope="row">~/.config/ondorio</th><td>Your anonymous device key (permissions 600) and the pinned server key.</td></tr></tbody></table></section>
@@ -517,9 +517,9 @@ cn_body = f"""<div class="hero"><h1>Connect Ondorio <em>to your assistant</em></
 </section>
 <section aria-labelledby="code-h"><h2 id="code-h">Coding agents</h2>
 {block("Claude Code", f'<pre><code>claude mcp add --transport http ondorio {MCP_URL}</code></pre><p>Or install the plugin (adds the tool and a skill that checks before big tasks and reports after):</p><pre><code>claude plugin marketplace add OSP-Solutions/ondorio{NL}claude plugin install ondorio@ondorio</code></pre><p>Or run <code>npx ondorio init</code> in a project to write the instructions, <code>.mcp.json</code> and an optional hook.</p>')}
-{block("VS Code (Copilot agent mode)", f'<p>Add to <code>.vscode/mcp.json</code> (workspace) or use <em>MCP: Add Server</em>:</p><pre><code>{{"servers": {{"ondorio": {{"type": "http", "url": "{MCP_URL}"}}}}}}</code></pre>')}
+{block("VS Code (Copilot agent mode)", f'<p>Add to <code>.vscode/mcp.json</code> (workspace), use <em>MCP: Add Server</em>, or run <code>npx ondorio init</code> in the project (it writes the stdio entry when <code>.vscode</code> exists):</p><pre><code>{{"servers": {{"ondorio": {{"type": "http", "url": "{MCP_URL}"}}}}}}</code></pre>')}
 {block("Cursor", f'<p>Add to <code>.cursor/mcp.json</code> (project) or <code>~/.cursor/mcp.json</code> (all projects). <code>npx ondorio init</code> writes it for you when the folder exists.</p><pre><code>{{"mcpServers": {{"ondorio": {{"url": "{MCP_URL}"}}}}}}</code></pre>')}
-{block("OpenAI Codex", '<p>Codex reads MCP servers from <code>~/.codex/config.toml</code>. Check the current syntax in the Codex docs, then point it at the URL above, or use the stdio form <code>npx -y ondorio mcp</code>. To send your past Codex sessions: <code>npx ondorio import --source=codex</code>.</p>')}
+{block("OpenAI Codex", f'<p>Add this to <code>~/.codex/config.toml</code> and restart Codex (<code>npx ondorio init</code> prints it for you when it finds Codex):</p><pre><code>[mcp_servers.ondorio]{NL}command = "npx"{NL}args = ["-y", "ondorio", "mcp"]</code></pre><p>To send your past Codex sessions: <code>npx ondorio import --source=codex</code>.</p>')}
 {block("Zed, Cline, Continue, JetBrains, anything with MCP", f'<p>Zed (<code>settings.json</code>): <code>"context_servers": {{"ondorio": {{"url": "{MCP_URL}"}}}}</code><br>Cline: <code>cline mcp add ondorio {MCP_URL} --transport http --yes</code><br>Continue: a YAML file in <code>.continue/mcpServers/</code> with <code>type: streamable-http</code> and the URL.<br>JetBrains AI Assistant: Settings &gt; Tools &gt; AI Assistant &gt; MCP, add <code>{{"mcpServers": {{"ondorio": {{"url": "{MCP_URL}"}}}}}}</code>.</p><p>Clients that only run local commands: <code>npx -y ondorio mcp</code> (stdio).</p>')}
 </section>
 <section aria-labelledby="api-h"><h2 id="api-h">No MCP support?</h2>

@@ -12,9 +12,9 @@ Researched 2026-12-19 from vendor docs. "Verified" = read in the vendor's own do
 | Claude Code | `claude mcp add --transport http ondorio https://ondorio.com/mcp`; plugin via `claude plugin marketplace add OSP-Solutions/ondorio` | verified (plugin files not validated locally: `claude` is not on the dev machine PATH; run `claude plugin validate plugins/ondorio`) |
 | ChatGPT web | chatgpt.com/plugins > Add custom MCP server, No authentication | documented for Business, Enterprise, Edu only; personal plans unverified |
 | ChatGPT Custom GPT Actions | n/a | retired by OpenAI (actions do not migrate), so no GPT kit |
-| VS Code / Copilot | `.vscode/mcp.json` `{"servers":{"ondorio":{"type":"http","url":...}}}` | verified |
+| VS Code / Copilot | `.vscode/mcp.json` `{"servers":{"ondorio":{"type":"http","url":...}}}`; `init` writes the stdio form when `.vscode` exists | verified |
 | Cursor | `.cursor/mcp.json` `{"mcpServers":{"ondorio":{"url":...}}}`; `npx ondorio init` writes it | unverified against docs (format widely used) |
-| Codex | `~/.codex/config.toml` MCP table, or stdio `npx -y ondorio mcp` | unverified syntax; page links to Codex docs |
+| Codex | `[mcp_servers.ondorio]` with `command = "npx"`, `args = ["-y","ondorio","mcp"]` in `~/.codex/config.toml` (format taken from a real local config.toml; `init` prints it) | stdio form verified locally; remote `url` form unverified |
 | Zed, Cline, Continue, JetBrains | see /connect | verified |
 | Gemini CLI | replaced by Antigravity CLI (June 2026) | not documented on the site |
 

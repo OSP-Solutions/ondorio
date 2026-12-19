@@ -1,6 +1,6 @@
 # Consistency audit: marketing pages, SEO, docs, code (2026-12-19)
 
-Status: text fixes A1-A9, B1, B4, G8 applied (not A10, A11, A12 code part, G1-G7).
+Status: all items resolved in 0.5.1 except G1 (imported-session weight: left as is, wording corrected), G5 (no client scrubber: wording corrected) and G6 (export importers: need sample files). A10 and A11 are now enforced by tests (`version_test.go`); A12/G2 by `client/test/init.test.js`; G3 by device adoption in `device()`; G4: leaderboard API kept and documented in llms.txt, the HTML routes stay as redirects.
 
 Checked: every page in `site/`, `llms.txt`, `llms-full.txt`, `openapi.json`, `.well-known/*`, READMEs, client help, registry/package metadata, against the Go server and Node client. Nothing in this file has been changed yet; each item has a proposal. "Decision" items need you.
 

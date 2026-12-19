@@ -27,6 +27,9 @@ func envInt(k string, d int) int {
 	return d
 }
 
+// version is the single product version: the MCP serverInfo, the agent card and the published files must all equal it (see version_test.go).
+const version = "0.5.1"
+
 func main() {
 	cfg := Config{
 		Addr:        env("ONDORIO_ADDR", ":8080"),

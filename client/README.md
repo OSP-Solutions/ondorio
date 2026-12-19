@@ -25,7 +25,7 @@ Listed in the official MCP Registry as `com.ondorio/ondorio`. No install? Ondori
 
 | Command | What it does |
 | --- | --- |
-| `ondorio init [--hooks]` | Wire up the MCP server and agent instructions |
+| `ondorio init [--hooks]` | Wire up the MCP server (`.mcp.json`, plus `.cursor/` and `.vscode/` if present; prints the Codex entry) and agent instructions |
 | `ondorio uninstall` | Remove everything init added |
 | `ondorio classify "one sentence"` | Suggest mode, task type, subtype and scope |
 | `ondorio preflight <task_type> [stack] [size]` | Ask what has worked on similar work |

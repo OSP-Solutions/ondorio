@@ -34,7 +34,7 @@ Never send prompts, code, file paths, secrets or URLs. Optional fields (tokens, 
 Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondorio_classify, ondorio_preflight, ondorio_receipt, ondorio_outcome, ondorio_register, ondorio_taxonomy. Pass `device_key` in arguments or an Authorization header.
 
 ## Installed client (adds automatic classification and git/CI verification for code)
-`npx ondorio init` (adds MCP server, ~6 lines in AGENTS.md/CLAUDE.md, optional SessionStart hook). The client derives files/loc/layers and the likely subtype locally from git; nothing but the enumerated buckets leaves the machine. `npx ondorio uninstall` reverses it.
+`npx ondorio init` (adds MCP server to .mcp.json, and .cursor/.vscode if present; prints the Codex entry; ~6 lines in AGENTS.md/CLAUDE.md, optional SessionStart hook). The client derives files/loc/layers and the likely subtype locally from git; nothing but the enumerated buckets leaves the machine. `npx ondorio uninstall` reverses it.
 
 ## Public pages
 - https://ondorio.com/connect (copy-paste setup for Claude, ChatGPT, Claude Code, VS Code, Cursor, Codex and other MCP clients; one URL, no sign-in)
@@ -63,4 +63,5 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Glama listing](https://glama.ai/mcp/connectors/com.ondorio/ondorio)
 - [Agent card](https://ondorio.com/.well-known/agent-card.json)
 - [Sitemap](https://ondorio.com/sitemap.xml)
+- Leaderboard data: GET /v1/leaderboard?variant=code&task_type=refactor&period=30d (same rules as preflight: no rows below the minimum number of independent contributors).
 - Limits: 16 KB body (batch: 256 KB, 50 cards), 500 receipts/day/device, 40 live receipts/hour/device (imported past sessions: 300/hour), rate limited per IP.

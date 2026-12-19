@@ -110,7 +110,7 @@ func (s *Server) hMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, rpcResult(req.ID, map[string]any{
 			"protocolVersion": "2025-03-26",
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "ondorio", "title": "Ondorio", "version": "0.3.3"},
+			"serverInfo":      map[string]any{"name": "ondorio", "title": "Ondorio", "version": version},
 		}))
 	case "ping":
 		writeJSON(w, 200, rpcResult(req.ID, map[string]any{}))

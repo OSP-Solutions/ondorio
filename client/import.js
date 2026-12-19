@@ -300,6 +300,7 @@ export async function run({ opt, rest, deps, out }) {
   if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
   // an earlier import on this machine keeps its device and salt in the shared state file: reuse them so repeated runs look like one contributor
   const device = state.device && state.salt ? { key: state.device, salt: state.salt } : await deps.device();
+  if (!state.device && device.salt !== "env") { state.device = device.key; state.salt = device.salt; writeState(state); }
   let sent = 0, failed = 0, useBatch = true;
   for (let i = 0; i < batch.length;) {
     const chunk = batch.slice(i, i + CHUNK);
