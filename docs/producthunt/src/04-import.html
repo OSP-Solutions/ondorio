@@ -1,0 +1,18 @@
+<!doctype html><meta charset=utf-8><style>
+body{margin:0;width:1270px;height:760px;background:#0b0d10;color:#e8edf2;font:16px/1.5 -apple-system,Segoe UI,Inter,sans-serif;display:flex;flex-direction:column;justify-content:center;padding:0 70px;box-sizing:border-box}
+h1{font-size:40px;margin:0 0 8px;letter-spacing:-.02em}h1 em{color:#45e0a0;font-style:normal}p.s{color:#93a0ad;margin:0 0 26px;font-size:20px}
+.t{background:#12161b;border:1px solid #222a33;border-radius:12px;padding:22px 26px;font:15px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;color:#cfd8e1}
+.c{color:#45e0a0}.m{color:#93a0ad}</style>
+<h1>See which model <em>landed work</em> in your repos</h1>
+<p class=s>One command reads your local Claude Code logs and asks git. Nothing leaves your machine.</p>
+<div class=t><span class=c>$ npx ondorio import --exclude=work-repo</span>
+44 sessions, 2026-07-04 to 2026-12-18: 41 in git repositories, 3 elsewhere.
+
+<span class=m>model              sessions  median time  median output  git-checked  committed</span>
+<span class=m>-----------------  --------  -----------  -------------  -----------  ---------</span>
+claude-sonnet-5-5        26          22m            35k           26        54%
+claude-opus-5             5         1.6h           282k            5        60%
+claude-opus-5-5           2         1.9h           265k            2       100%
+claude-opus-4-8           7          54m            93k            6        17%
+
+<span class=m>'committed' is a lower bound on success, not a quality score. Sent: nothing.</span></div>
