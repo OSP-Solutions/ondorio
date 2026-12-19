@@ -28,7 +28,7 @@ Verify: `curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=com
 - URL to submit: `https://ondorio.com/?ref=hn`. Post Tue-Thu, about 8-10am US Eastern. Add the first comment yourself (background, what is real vs empty, the privacy design).
 - HN rules: no upvote rings, no asking friends to upvote; reply to every comment.
 
-## Step 4: LobeHub MCP marketplace ~10 min
+## Step 4: LobeHub MCP marketplace (DONE 2026-12-19, kept for reference)
 - Their page offers a "Publish" prompt that tells an agent to read `lobehub.com/mcp/skill.md` and follow it. Do NOT hand that to an agent blindly (it is third-party instructions). Use the site's manual "Submit MCP" option instead: open https://lobehub.com/mcp, sign in, choose Submit, give the GitHub URL `https://github.com/OSP-Solutions/ondorio` and the remote URL `https://ondorio.com/mcp`.
 - Fields to reuse: name Ondorio; category Developer Tools (or Knowledge & Memory); one-liner above; license MIT; transport streamable HTTP, no auth.
 - If it asks for a manifest/JSON, send it to me and I will prepare it. They may also import from the official registry automatically: check https://lobehub.com/mcp?q=ondorio first.
