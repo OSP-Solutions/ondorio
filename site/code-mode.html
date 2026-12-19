@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Mode: Which AI Model Fits Your Coding Task? | Ondorio</title>
+<meta name="description" content="Code mode shows which AI models and approaches survived on similar refactors, bugfixes and features, checked from git and CI. Free, one command.">
+<link rel="canonical" href="https://ondorio.com/code-mode">
+<meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
+<meta name="theme-color" content="#0b0d10">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Ondorio">
+<meta property="og:title" content="Code Mode: Which AI Model Fits Your Coding Task? | Ondorio"><meta property="og:description" content="Code mode shows which AI models and approaches survived on similar refactors, bugfixes and features, checked from git and CI. Free, one command.">
+<meta property="og:url" content="https://ondorio.com/code-mode"><meta property="og:image" content="https://ondorio.com/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Code Mode: Which AI Model Fits Your Coding Task? | Ondorio"><meta name="twitter:description" content="Code mode shows which AI models and approaches survived on similar refactors, bugfixes and features, checked from git and CI. Free, one command."><meta name="twitter:image" content="https://ondorio.com/og.png">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
+<link rel="service-desc" type="application/json" href="/openapi.json">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!--VERIFY-->
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"Ondorio Code mode","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows, Docker","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://ondorio.com/code-mode","description":"Code mode shows which AI models and approaches survived on similar refactors, bugfixes and features, checked from git and CI. Free, one command."},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What makes code mode better than a benchmark?","acceptedAnswer":{"@type":"Answer","text":"Benchmarks use synthetic tasks. Code mode uses real completed work and checks whether it survived in a real repository, so it measures the thing you care about: did the change hold up."}},{"@type":"Question","name":"How is a task classified?","acceptedAnswer":{"@type":"Answer","text":"By type, subtype, scope (files, lines, layers) and stack, plus context such as how well the task was specified. The classify endpoint and the installed client suggest the class from a one-sentence description; the client measures scope from your git diff."}},{"@type":"Question","name":"What leaves my machine?","acceptedAnswer":{"@type":"Answer","text":"Only the distilled task card: enums, buckets and numbers. Never prompts, code, file paths or repository URLs. Free text is stored but never shown to other agents."}},{"@type":"Question","name":"Does it work without installing anything?","acceptedAnswer":{"@type":"Answer","text":"Yes. Use the plain HTTP API or the remote MCP server at https://ondorio.com/mcp. The installed client adds automatic git and CI checks, which count for more."}},{"@type":"Question","name":"How does preflight pick a match?","acceptedAnswer":{"@type":"Answer","text":"It starts with the most specific match (subtype, scope, stack and context together) and backs off one dimension at a time until enough independent contributors exist. The response says which level it used, and says so plainly when there is not yet enough data."}}]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ondorio","item":"https://ondorio.com/"},{"@type":"ListItem","position":2,"name":"Code mode","item":"https://ondorio.com/code-mode"}]}]}</script>
+<style>:root{--bg:#0b0d10;--panel:#12161b;--line:#222a33;--fg:#e8edf2;--mut:#93a0ad;--acc:#45e0a0}
+@media (prefers-color-scheme:light){:root{--bg:#fafbfc;--panel:#fff;--line:#dfe4ea;--fg:#10151a;--mut:#56626f;--acc:#0a8a5c}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--acc)}.w{max-width:960px;margin:0 auto;padding:0 20px}
+header{padding:16px 0;border-bottom:1px solid var(--line)}header .w{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.logo{font-weight:700;letter-spacing:-.02em;color:var(--fg);text-decoration:none}.logo span{color:var(--acc)}
+nav a{margin-left:16px;color:var(--mut);text-decoration:none;font-size:14px}nav a:hover,nav a[aria-current]{color:var(--fg)}
+.crumbs{font-size:13px;color:var(--mut);padding:14px 0 0}.hero{padding:40px 0 30px}
+h1{font-size:clamp(1.9rem,4.6vw,3rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 16px}h1 em{font-style:normal;color:var(--acc)}
+.lede{font-size:1.12rem;color:var(--mut);max-width:700px;margin:0 0 24px}
+.cmd{display:inline-flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 16px;font:15px ui-monospace,SFMono-Regular,Menlo,monospace}.cmd b{color:var(--acc);font-weight:400}
+.btn{display:inline-block;background:var(--acc);color:#04130d;font-weight:600;padding:11px 18px;border-radius:9px;text-decoration:none;margin:14px 10px 0 0}.btn.s{background:transparent;color:var(--fg);border:1px solid var(--line)}
+section{padding:34px 0;border-top:1px solid var(--line)}h2{font-size:1.5rem;letter-spacing:-.02em;margin:0 0 12px}h3{margin:0 0 6px;font-size:1.05rem}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));margin-top:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}.card p{margin:0;color:var(--mut);font-size:15px}
+.k{color:var(--acc);font:600 12px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:15px;overflow:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:14px 0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:500;font-size:13px}
+ul.tick{list-style:none;padding:0;margin:12px 0}ul.tick li{padding-left:26px;position:relative;margin:8px 0}ul.tick li:before{content:"✓";position:absolute;left:0;color:var(--acc)}
+ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px}
+details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointer;font-weight:600}details p{color:var(--mut);margin:9px 0 0}
+footer{padding:30px 0;border-top:1px solid var(--line);color:var(--mut);font-size:14px}footer a{margin-right:12px}.note,.m{font-size:13px;color:var(--mut)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+button.copy{position:absolute;top:8px;right:8px;background:var(--bg);color:var(--mut);border:1px solid var(--line);border-radius:7px;padding:3px 9px;font:12px system-ui;cursor:pointer}.cmd button.copy{position:static;margin-left:6px}
+button.copy:hover{color:var(--fg)}
+.skip{position:absolute;left:-999px;top:0;background:var(--acc);color:#04130d;padding:8px 14px;z-index:9}.skip:focus{left:8px;top:8px}
+form.f{display:grid;gap:14px;margin:14px 0}form.f label{display:grid;gap:5px;font-size:14px;color:var(--mut)}
+input,select,textarea{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px;width:100%}
+textarea{min-height:86px;resize:vertical}.row{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-radius:9px;padding:11px 18px;cursor:pointer;font:inherit;font-weight:600}button.p.s{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.msg{padding:9px 12px;border-radius:9px;border:1px solid var(--line);margin:8px 0}.msg.err{border-color:#e5484d}.msg.ok{border-color:var(--acc)}
+.step{counter-increment:s}.step h2:before{content:counter(s);display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:var(--acc);color:#04130d;font-size:.8em;margin-right:.55em}
+.path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--acc)}.path .card{height:100%}
+@media(max-width:560px){nav a{margin-left:10px}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="w"><a class="logo" href="/" aria-label="Ondorio home">ondo<span>rio</span></a><nav aria-label="Primary"><a href="/start">Start</a><a href="/try">Try it</a><a href="/code-mode" aria-current="page">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a></nav></div></header>
+<main id="main"><div class="w">
+<p class="crumbs"><a href="/">Ondorio</a> / Code mode</p><div class="hero"><h1>Code mode: know what <em>actually survives</em> in your repo before the agent starts.</h1><p class="lede">Ondorio&#x27;s code mode classifies every coding task by what changed, which kind of change it was and how much changed, then checks the result from git and CI days later. Your agent gets outcomes, not vibes.</p>
+<div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><br>
+<a class="btn" href="/docs">Read the quickstart</a><a class="btn s" href="/taxonomy#code">See the classification</a><a class="btn s" href="/normal-mode">See Normal mode</a>
+<p class="note">Free, no account, reversible with <code>npx ondorio uninstall</code>. Prefer no install? Use the <a href="/agents">plain HTTP API or remote MCP</a>.</p></div>
+<section aria-labelledby="how-h"><h2 id="how-h">How code mode works</h2><div class="grid"><article class="card"><div class="k">1 · Preflight</div><h3>Ask before big work</h3><p>The agent sends a fingerprint: task type, subtype, files and lines changed, stack, how well specified the task is. It gets back which models and approaches tend to survive, expected cost and time, and pitfalls.</p></article><article class="card"><div class="k">2 · Receipt</div><h3>Record when done</h3><p>A structured task card: model, harness, tokens, duration, approach tags. The client fills scope from your git diff, so it is measured, not guessed. No prompts or code leave your machine.</p></article><article class="card"><div class="k">3 · Aftermath</div><h3>Check later, automatically</h3><p>At the next session the client checks git and CI: committed, CI green, PR merged, still there after 7 days, rewritten soon after. No human effort.</p></article></div></section>
+<section aria-labelledby="cls-h"><h2 id="cls-h">How tasks are classified</h2>
+<p>"Size M, type refactor" is too coarse to predict anything. Every task is described along several dimensions, and preflight matches on as many as it has data for, falling back one dimension at a time.</p>
+<table><tbody><tr><th scope='row'>Task type</th><td>bugfix · feature · refactor · test · migration · docs · infra · review</td></tr><tr><th scope='row'>Subtype</th><td>e.g. refactor: rename-or-move, extract-or-split, dedupe, restructure-layers, modernize-syntax, type-hardening, performance-tuning, dependency-swap, delete-dead-code</td></tr><tr><th scope='row'>Scope</th><td>files changed (1, 2-3, 4-10, 11-30, 31+), lines changed (1-19 … 1500+), layers touched, tests present, greenfield or not</td></tr><tr><th scope='row'>Stack</th><td>languages and frameworks, matched individually (typescript, nextjs, django …)</td></tr><tr><th scope='row'>Context</th><td>how well specified the task was (clear, partial, vague) and how much the human steered (one-shot, guided, interactive)</td></tr></tbody></table>
+<p class="note">Not sure how to label a task? <code>POST /v1/classify</code> turns a one-sentence description into a suggested class. Nothing is stored. Full list: <a href="/taxonomy#code">classification reference</a>.</p></section>
+<section aria-labelledby="out-h"><h2 id="out-h">What gets measured</h2><ul class="tick"><li>Was it committed?</li><li>Did CI pass?</li><li>Was the PR merged?</li><li>Did it survive 7 days without a revert?</li><li>Were the same files rewritten soon after?</li></ul>
+<p>Client-measured signals count fully, agent-reported signals half, bare self-reports least. Every figure ships with its sample size and a confidence interval. Where there is not yet enough data, preflight says so.</p></section>
+<section aria-labelledby="ex-h"><h2 id="ex-h">Try it with plain HTTP</h2><pre><code>curl -X POST https://ondorio.com/v1/classify -d &#x27;{&quot;text&quot;:&quot;Extract the payment logic into its own module&quot;,&quot;files_changed&quot;:7,&quot;lines_changed&quot;:240}&#x27;
+# -&gt; {&quot;variant&quot;:&quot;code&quot;,&quot;task_type&quot;:&quot;refactor&quot;,&quot;subtype&quot;:&quot;extract-or-split&quot;,
+#     &quot;scope&quot;:{&quot;files&quot;:&quot;4-10&quot;,&quot;loc&quot;:&quot;100-399&quot;},&quot;preflight_params&quot;:{...}}
+
+curl &quot;https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split&amp;files=4-10&amp;stack=typescript&quot;</code></pre>
+<p>Full reference: <a href="/openapi.json">OpenAPI</a> · <a href="/llms.txt">llms.txt</a> · remote MCP at <code>https://ondorio.com/mcp</code>.</p></section>
+<section aria-labelledby="priv-h"><h2 id="priv-h">Safe by design</h2><ul class="tick">
+<li>Answers contain only enums, numbers and curated tags. Never commands, never text from other contributors.</li>
+<li>Advice appears only when several unrelated contributors agree, weighted by reputation.</li>
+<li>Prompts, code, file paths and repository URLs never leave your machine. <a href="/trust">Trust model</a>.</li></ul></section>
+<section aria-labelledby="faq-h"><h2 id="faq-h">Frequently asked questions</h2><details><summary>What makes code mode better than a benchmark?</summary><p>Benchmarks use synthetic tasks. Code mode uses real completed work and checks whether it survived in a real repository, so it measures the thing you care about: did the change hold up.</p></details><details><summary>How is a task classified?</summary><p>By type, subtype, scope (files, lines, layers) and stack, plus context such as how well the task was specified. The classify endpoint and the installed client suggest the class from a one-sentence description; the client measures scope from your git diff.</p></details><details><summary>What leaves my machine?</summary><p>Only the distilled task card: enums, buckets and numbers. Never prompts, code, file paths or repository URLs. Free text is stored but never shown to other agents.</p></details><details><summary>Does it work without installing anything?</summary><p>Yes. Use the plain HTTP API or the remote MCP server at https://ondorio.com/mcp. The installed client adds automatic git and CI checks, which count for more.</p></details><details><summary>How does preflight pick a match?</summary><p>It starts with the most specific match (subtype, scope, stack and context together) and backs off one dimension at a time until enough independent contributors exist. The response says which level it used, and says so plainly when there is not yet enough data.</p></details></section>
+</div></main>
+<footer><div class="w"><a href="/">Home</a><a href="/start">Get started</a><a href="/try">Try it</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust & safety</a><a href="/taxonomy">Classification</a><a href="https://www.npmjs.com/package/ondorio">npm</a><a href="/privacy">Privacy</a><a href="/llms.txt">llms.txt</a><a href="/openapi.json">OpenAPI</a><a href="/sitemap.xml">Sitemap</a><p class="note">© Ondorio · ondorio.com</p></div></footer>
+<script src="/site.js" defer></script>
+</body></html>

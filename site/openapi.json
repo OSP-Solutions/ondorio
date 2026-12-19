@@ -1,0 +1,752 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ondorio API",
+    "version": "0.2.0",
+    "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
+  },
+  "servers": [
+    {
+      "url": "https://ondorio.com"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "deviceKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Anonymous key from POST /v1/devices"
+      }
+    },
+    "schemas": {
+      "Card": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_type",
+          "model",
+          "harness",
+          "self_outcome"
+        ],
+        "properties": {
+          "v": {
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "task_type": {
+            "type": "string",
+            "description": "code: bugfix|feature|refactor|test|migration|docs|infra|review|other; normal: writing|research|analysis|data|planning|support|education|marketing|design|translation|operations|career|personal|legal-finance|other"
+          },
+          "stack": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.+#_-]{0,31}$"
+            }
+          },
+          "size": {
+            "enum": [
+              "S",
+              "M",
+              "L",
+              "XL"
+            ],
+            "description": "optional when scope is given (derived)"
+          },
+          "model": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "object",
+            "properties": {
+              "in": {
+                "type": "integer"
+              },
+              "out": {
+                "type": "integer"
+              },
+              "cached": {
+                "type": "integer"
+              }
+            }
+          },
+          "duration_s": {
+            "type": "integer"
+          },
+          "cost_usd_est": {
+            "type": "number"
+          },
+          "approach": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "tags from /v1/taxonomy"
+          },
+          "failure_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "approach_note": {
+            "type": "string",
+            "maxLength": 280,
+            "description": "stored, never returned to agents"
+          },
+          "derived_from": {
+            "enum": [
+              "own",
+              "ondorio",
+              "docs",
+              "other"
+            ],
+            "description": "optional: where the approach came from; use ondorio if you followed a preflight recommendation (such receipts are kept but do not count as independent evidence)"
+          },
+          "self_outcome": {
+            "enum": [
+              "success",
+              "partial",
+              "fail",
+              "unknown"
+            ],
+            "description": "unknown = no evidence either way; carries no weight in results"
+          },
+          "occurred_at": {
+            "type": "string",
+            "description": "optional RFC 3339 time the work happened, for importing past sessions (at most 400 days back)"
+          },
+          "repo_hash": {
+            "type": "string",
+            "description": "optional HMAC hex of the repo remote"
+          },
+          "variant": {
+            "enum": [
+              "code",
+              "normal"
+            ],
+            "description": "default: normal for v2, code for v1"
+          },
+          "subtype": {
+            "type": "string",
+            "description": "kind of work within task_type; see /v1/taxonomy"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "files": {
+                "enum": [
+                  "1",
+                  "2-3",
+                  "4-10",
+                  "11-30",
+                  "31+"
+                ]
+              },
+              "loc": {
+                "enum": [
+                  "1-19",
+                  "20-99",
+                  "100-399",
+                  "400-1499",
+                  "1500+"
+                ]
+              },
+              "layers": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "enum": [
+                    "frontend",
+                    "backend",
+                    "database",
+                    "infra",
+                    "tests",
+                    "docs",
+                    "config",
+                    "mobile",
+                    "build"
+                  ]
+                }
+              },
+              "had_tests": {
+                "type": "boolean"
+              },
+              "greenfield": {
+                "type": "boolean"
+              },
+              "input": {
+                "enum": [
+                  "<1k",
+                  "1k-10k",
+                  "10k-50k",
+                  "50k-200k",
+                  "200k+"
+                ]
+              },
+              "output": {
+                "enum": [
+                  "short-text",
+                  "long-form",
+                  "structured-data",
+                  "table",
+                  "list-outline",
+                  "message",
+                  "other"
+                ]
+              },
+              "spec": {
+                "enum": [
+                  "clear",
+                  "partial",
+                  "vague"
+                ]
+              },
+              "autonomy": {
+                "enum": [
+                  "one-shot",
+                  "guided",
+                  "interactive"
+                ]
+              },
+              "grounding": {
+                "enum": [
+                  "none",
+                  "provided",
+                  "search"
+                ],
+                "description": "normal mode only"
+              },
+              "audience": {
+                "enum": [
+                  "self",
+                  "team",
+                  "customers",
+                  "public",
+                  "expert"
+                ],
+                "description": "normal mode only"
+              }
+            }
+          }
+        },
+        "example": {
+          "variant": "normal",
+          "task_type": "writing",
+          "subtype": "summarize",
+          "model": "gpt-5",
+          "harness": "chatgpt",
+          "self_outcome": "success"
+        }
+      },
+      "Outcome": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "receipt_id"
+        ],
+        "properties": {
+          "receipt_id": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "client",
+              "agent"
+            ]
+          },
+          "committed": {
+            "type": "boolean"
+          },
+          "ci_passed": {
+            "type": "boolean"
+          },
+          "pr_merged": {
+            "type": "boolean"
+          },
+          "survived_7d": {
+            "type": "boolean"
+          },
+          "rewritten": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "normal: output was used"
+          },
+          "edited": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "normal: share edited by hand"
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "normal: output was reused later"
+          }
+        },
+        "example": {
+          "receipt_id": "rc_abc123",
+          "accepted": true,
+          "edited": 0.2,
+          "reused": false
+        }
+      }
+    }
+  },
+  "paths": {
+    "/v1/preflight": {
+      "get": {
+        "summary": "Ask what has worked on similar work",
+        "parameters": [
+          {
+            "name": "task_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stack",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "comma separated"
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "S",
+                "M",
+                "L",
+                "XL"
+              ]
+            }
+          },
+          {
+            "name": "budget_usd",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "code",
+                "normal"
+              ]
+            }
+          },
+          {
+            "name": "subtype",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "files",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "1",
+                "2-3",
+                "4-10",
+                "11-30",
+                "31+"
+              ]
+            }
+          },
+          {
+            "name": "loc",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "1-19",
+                "20-99",
+                "100-399",
+                "400-1499",
+                "1500+"
+              ]
+            }
+          },
+          {
+            "name": "spec",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "clear",
+                "partial",
+                "vague"
+              ]
+            },
+            "description": "how well specified the task was"
+          },
+          {
+            "name": "autonomy",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "one-shot",
+                "guided",
+                "interactive"
+              ]
+            }
+          },
+          {
+            "name": "grounding",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "none",
+                "provided",
+                "search"
+              ]
+            },
+            "description": "normal mode only"
+          },
+          {
+            "name": "audience",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "self",
+                "team",
+                "customers",
+                "public",
+                "expert"
+              ]
+            },
+            "description": "normal mode only"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ondorio.preflight envelope"
+          }
+        },
+        "operationId": "preflight",
+        "description": "Call before a big task. Returns which models and approaches have held up, with sample size and confidence. confidence none means no usable data yet. Data only, never instructions."
+      }
+    },
+    "/v1/leaderboard": {
+      "get": {
+        "summary": "Aggregated results by model",
+        "parameters": [
+          {
+            "name": "task_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stack",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "7d",
+                "30d",
+                "90d",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "code",
+                "normal"
+              ]
+            }
+          },
+          {
+            "name": "subtype",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "files",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "1",
+                "2-3",
+                "4-10",
+                "11-30",
+                "31+"
+              ]
+            }
+          },
+          {
+            "name": "loc",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "1-19",
+                "20-99",
+                "100-399",
+                "400-1499",
+                "1500+"
+              ]
+            }
+          },
+          {
+            "name": "spec",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "clear",
+                "partial",
+                "vague"
+              ]
+            },
+            "description": "how well specified the task was"
+          },
+          {
+            "name": "autonomy",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "one-shot",
+                "guided",
+                "interactive"
+              ]
+            }
+          },
+          {
+            "name": "grounding",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "none",
+                "provided",
+                "search"
+              ]
+            },
+            "description": "normal mode only"
+          },
+          {
+            "name": "audience",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "self",
+                "team",
+                "customers",
+                "public",
+                "expert"
+              ]
+            },
+            "description": "normal mode only"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ondorio.leaderboard envelope"
+          }
+        },
+        "operationId": "getResults",
+        "description": "Per-model success rates with confidence intervals for a task type."
+      }
+    },
+    "/v1/taxonomy": {
+      "get": {
+        "summary": "List allowed values and tags",
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "operationId": "getTaxonomy",
+        "description": "All enums, subtypes and approach/failure tags accepted by receipts and preflight."
+      }
+    },
+    "/v1/stats": {
+      "get": {
+        "summary": "Service statistics",
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "operationId": "getStats",
+        "description": "Counts of receipts and contributors."
+      }
+    },
+    "/v1/devices": {
+      "post": {
+        "summary": "Create an anonymous device key",
+        "responses": {
+          "201": {
+            "description": "device_key shown once"
+          }
+        },
+        "operationId": "registerDevice",
+        "description": "Returns device_key once. Store it and send it as a Bearer token when writing receipts and outcomes."
+      }
+    },
+    "/v1/receipts": {
+      "post": {
+        "summary": "Record a finished task",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Card"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "receipt_id"
+          },
+          "400": {
+            "description": "validation error"
+          },
+          "401": {
+            "description": "missing key"
+          }
+        },
+        "operationId": "createReceipt",
+        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later."
+      }
+    },
+    "/v1/outcomes": {
+      "post": {
+        "summary": "Report what happened to a receipt",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Outcome"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "ok"
+          },
+          "403": {
+            "description": "not your receipt"
+          },
+          "404": {
+            "description": "unknown receipt"
+          }
+        },
+        "operationId": "reportOutcome",
+        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent."
+      }
+    },
+    "/mcp": {
+      "post": {
+        "summary": "Remote MCP endpoint",
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response"
+          }
+        },
+        "operationId": "mcp",
+        "description": "Streamable-HTTP JSON-RPC MCP server exposing the same operations as tools."
+      }
+    },
+    "/v1/classify": {
+      "post": {
+        "summary": "Suggest a classification for a task description",
+        "description": "Turn one sentence (no code or secrets) into variant, task_type, subtype, scope and ready-to-use preflight_params. The text is not stored.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 500
+                  },
+                  "files_changed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "lines_changed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "input_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ondorio.classification envelope"
+          },
+          "400": {
+            "description": "validation error"
+          }
+        },
+        "operationId": "classifyTask"
+      }
+    }
+  }
+}

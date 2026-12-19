@@ -1,0 +1,26 @@
+# Shared-host production (askcelesta's Caddy fronts this). See DEPLOY.md. Publishes NO ports.
+name: ondorio
+services:
+  ondorio:
+    image: ondorio:prod
+    restart: unless-stopped
+    environment:
+      ONDORIO_ORIGIN: https://ondorio.com
+      ONDORIO_TRUST_PROXY: "true"
+      ONDORIO_MIN_N: "3"
+      ONDORIO_ADMIN_TOKEN: ${ONDORIO_ADMIN_TOKEN:-}   # from .env on the server; /admin is 404 when empty
+      ONDORIO_GSC_TOKEN: ${ONDORIO_GSC_TOKEN:-}
+      ONDORIO_GA_ID: ${ONDORIO_GA_ID:-}
+      ONDORIO_GSC_FILE: ${ONDORIO_GSC_FILE:-}
+    volumes: [ondorio-data:/data]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [shared]
+networks:
+  shared:
+    name: astrovisual-prod_default
+    external: true
+volumes:
+  ondorio-data: {}

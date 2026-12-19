@@ -1,0 +1,45 @@
+{
+  "name": "ondorio",
+  "version": "0.4.0",
+  "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), and get git/CI-checked results (aftermath). CLI and MCP server.",
+  "type": "module",
+  "bin": {
+    "ondorio": "ondorio.js"
+  },
+  "files": [
+    "ondorio.js",
+    "import.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/import.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "homepage": "https://ondorio.com",
+  "bugs": {
+    "url": "https://github.com/OSP-Solutions/ondorio/issues"
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "mcp",
+    "mcp-server",
+    "claude-code",
+    "cursor",
+    "codex",
+    "agents-md",
+    "preflight",
+    "outcomes",
+    "llm"
+  ],
+  "mcpName": "com.ondorio/ondorio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OSP-Solutions/ondorio.git",
+    "directory": "client"
+  }
+}

@@ -1,0 +1,222 @@
+// `ondorio import`: a local report on your past Claude Code sessions, plus an opt-in anonymous contribution.
+// The report runs entirely on this machine and sends nothing. Session logs are read for: timestamps, model name, token counts,
+// the working directory (to ask git what landed) and the first prompt, which is matched against local keyword rules and then
+// discarded. Only with --contribute (and an explicit yes) are enum/number cards sent: never prompts, paths, repo names,
+// branch names, commit messages or code.
+import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+
+const bucket = (n, edges, names) => { for (let i = 0; i < edges.length; i++) if (n <= edges[i]) return names[i]; return names[names.length - 1]; };
+const FILE_B = ["1", "2-3", "4-10", "11-30", "31+"], LOC_B = ["1-19", "20-99", "100-399", "400-1499", "1500+"];
+const LAYERS = [
+  ["tests", /(^|\/)(tests?|specs?|__tests__|e2e)\/|\.(test|spec)\.|_test\.|test_[^/]*\.py$/i], ["database", /(^|\/)(migrations?|schema|prisma|sql|db)\/|\.sql$/i],
+  ["infra", /dockerfile|docker-compose|\.tf$|(^|\/)(k8s|helm|terraform|ansible|\.github\/workflows|\.circleci)\//i], ["docs", /\.mdx?$|(^|\/)docs?\//i],
+  ["mobile", /(^|\/)(ios|android)\/|\.(swift|kt)$/i], ["build", /(^|\/)(package\.json|pnpm-lock|yarn\.lock|go\.(mod|sum)|cargo\.(toml|lock)|makefile|build\.gradle|pom\.xml|tsconfig|vite\.config|webpack)/i],
+  ["config", /\.(ya?ml|toml|ini|env|json)$|(^|\/)config\//i], ["frontend", /\.(tsx|jsx|vue|svelte|css|scss|html)$|(^|\/)(components|pages|ui|frontend|web|public|styles?)\//i],
+  ["backend", /\.(go|py|rb|java|rs|php|cs|ex|exs|scala|js|ts)$|(^|\/)(api|server|backend|services?|handlers?|controllers?|routes?|cmd|internal)\//i],
+];
+// First-prompt keyword rules, most specific first. Coarse on purpose: no match means "unclassified", never a guess.
+export const TASK_RULES = [
+  ["migration", /\b(migrat|upgrade|port(ing)? (to|from)|rewrite in|convert (it )?to)\b/i],
+  ["test", /\b(tests?|unit tests?|coverage|e2e|playwright|cypress|jest|pytest)\b/i],
+  ["docs", /\b(readme|docs?|documentation|changelog|docstring)\b/i],
+  ["infra", /\b(docker|dockerfile|compose|terraform|kubernetes|k8s|helm|ci\b|pipeline|github actions|deploy|nginx|caddy|ansible)\b/i],
+  ["review", /\b(review|audit|look over|code review)\b/i],
+  ["refactor", /\b(refactor|clean ?up|restructur|reorgani[sz]e|rename|dedup|simplif|extract)\b/i],
+  ["bugfix", /\b(fix|bug|broken|crash|error|exception|fails?|failing|not working|doesn'?t work|regression|wrong)\b/i],
+  ["feature", /\b(add|implement|build|create|make|support|new|introduce|allow)\b/i],
+];
+export const classifyPrompt = (t) => { for (const [k, re] of TASK_RULES) if (re.test(t)) return k; return undefined; };
+const sizeFromTokens = (n) => (n < 15000 ? "S" : n < 60000 ? "M" : n < 200000 ? "L" : "XL");
+const median = (a) => { if (!a.length) return undefined; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const pct = (a, b) => (b ? Math.round((100 * a) / b) + "%" : "-");
+const fmtDur = (s) => (s === undefined ? "-" : s < 90 ? Math.round(s) + "s" : s < 5400 ? Math.round(s / 60) + "m" : (s / 3600).toFixed(1) + "h");
+const fmtTok = (n) => (n === undefined ? "-" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n)));
+
+function git(cwd, a) { try { return execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000 }).trim(); } catch { return null; } }
+
+function gitEvidence(cwd, startMs, endMs) {
+  if (!cwd || !fs.existsSync(cwd) || git(cwd, ["rev-parse", "--show-toplevel"]) === null) return { isRepo: false };
+  const remote = git(cwd, ["remote", "get-url", "origin"]);
+  const email = git(cwd, ["config", "user.email"]);
+  if (!email) return { isRepo: true, commits: 0, remote }; // without an author filter, other people's commits could be mistaken for this session's work
+  const since = Math.floor(startMs / 1000) - 60, until = Math.floor(endMs / 1000) + 1800;
+  const shas = (git(cwd, ["log", "--all", "--no-merges", `--author=${email}`, `--since=@${since}`, `--until=@${until}`, "--format=%H"]) || "").split("\n").filter(Boolean);
+  if (!shas.length) return { isRepo: true, commits: 0, remote };
+  const files = new Set(); let loc = 0;
+  for (const sha of shas.slice(0, 50)) {
+    for (const l of (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean)) {
+      const [a, d, f] = l.split("\t"); files.add(f); loc += (/^\d+$/.test(a) ? +a : 0) + (/^\d+$/.test(d) ? +d : 0);
+    }
+  }
+  const counts = {};
+  for (const f of files) { const h = LAYERS.find(([, re]) => re.test(f)); if (h) counts[h[0]] = (counts[h[0]] || 0) + 1; }
+  const layers = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
+  const scope = {};
+  if (files.size) { scope.files = bucket(files.size, [1, 3, 10, 30], FILE_B); scope.loc = bucket(loc, [19, 99, 399, 1499], LOC_B); if (layers.length) scope.layers = layers; }
+  return { isRepo: true, commits: shas.length, scope, remote };
+}
+
+function promptText(m) {
+  const c = m?.content;
+  const t = typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x?.type === "text").map((x) => x.text).join("\n") : "";
+  return t.replace(/<(system-reminder|local-command-[a-z]+|command-[a-z]+|pasted_content[^>]*)>[\s\S]*?<\/\1>/g, " ").replace(/<[^>]{1,80}>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function parseSession(file) {
+  const ts = [], byMsg = new Map(), models = {};
+  let cwd = "", prompt = "", userMsgs = 0;
+  const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+  for await (const line of rl) {
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    const t = Date.parse(o.timestamp); if (t) ts.push(t);
+    if (!cwd && o.cwd) cwd = o.cwd;
+    if (o.type === "user" && !o.isSidechain && !o.toolUseResult) {
+      const p = promptText(o.message);
+      if (p.length >= 8) { userMsgs++; if (!prompt) prompt = p; }
+    }
+    if (o.type === "assistant" && o.message) {
+      const m = o.message;
+      if (m.model && !m.model.startsWith("<")) models[m.model] = (models[m.model] || 0) + 1;
+      if (m.usage) byMsg.set(m.id || o.uuid, m.usage);
+    }
+  }
+  const tok = { in: 0, out: 0, cached: 0 };
+  for (const u of byMsg.values()) { tok.in += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0); tok.out += u.output_tokens || 0; tok.cached += u.cache_read_input_tokens || 0; }
+  ts.sort((a, b) => a - b);
+  let active = 0; for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / 1000; if (g <= 600) active += g; }
+  const model = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return { sid: path.basename(file, ".jsonl"), cwd, prompt, userMsgs, model, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1] };
+}
+
+export async function scan({ home = os.homedir(), since = 0, exclude = [], withGit = true } = {}) {
+  const rootDir = path.join(home, ".claude", "projects");
+  const found = [];
+  let dirs = []; try { dirs = fs.readdirSync(rootDir); } catch { return { sessions: [], skipped: {}, rootDir, missing: true }; }
+  for (const d of dirs) {
+    let list; try { list = fs.readdirSync(path.join(rootDir, d)); } catch { continue; }
+    for (const f of list) if (f.endsWith(".jsonl")) found.push({ file: path.join(rootDir, d, f), project: d });
+  }
+  const skipped = {}, skip = (w) => { skipped[w] = (skipped[w] || 0) + 1; };
+  const live = Date.now() - 3 * 3600 * 1000, sessions = [];
+  const ex = exclude.map((x) => x.toLowerCase());
+  for (const { file, project } of found) {
+    if (ex.some((x) => project.toLowerCase().includes(x))) { skip("excluded by --exclude"); continue; }
+    const s = await parseSession(file);
+    if (ex.some((x) => s.cwd.toLowerCase().includes(x))) { skip("excluded by --exclude"); continue; }
+    if (!s.start || !s.model || s.tok.in + s.tok.out + s.tok.cached === 0 || !s.prompt) { skip("no model, tokens or prompt"); continue; }
+    if (s.end > live) { skip("still active (last 3h)"); continue; }
+    if (since && s.start < since) { skip("before --since"); continue; }
+    const ev = withGit ? gitEvidence(s.cwd, s.start, s.end) : { isRepo: false };
+    s.git = ev;
+    s.variant = ev.isRepo ? "code" : "normal";
+    s.task = s.variant === "code" ? classifyPrompt(s.prompt) : undefined;
+    s.prompt = undefined; // the prompt is never kept past classification
+    s.project = project;
+    sessions.push(s);
+  }
+  return { sessions, skipped, rootDir };
+}
+
+export function summarize(sessions) {
+  const group = (keyFn) => {
+    const m = {};
+    for (const s of sessions) { const k = keyFn(s); if (k) (m[k] ||= []).push(s); }
+    return Object.entries(m).map(([k, a]) => {
+      const withGit = a.filter((s) => s.variant === "code" && s.git?.isRepo);
+      return { key: k, sessions: a.length, median_active_s: median(a.map((s) => s.active).filter((x) => x >= 10)), median_output_tokens: median(a.map((s) => s.tok.out)),
+        git_sessions: withGit.length, committed: withGit.filter((s) => s.git.commits > 0).length };
+    }).sort((x, y) => y.sessions - x.sessions);
+  };
+  const dates = sessions.map((s) => s.start).sort((a, b) => a - b);
+  return {
+    sessions: sessions.length, code: sessions.filter((s) => s.variant === "code").length, normal: sessions.filter((s) => s.variant === "normal").length,
+    first: dates.length ? new Date(dates[0]).toISOString().slice(0, 10) : null, last: dates.length ? new Date(dates[dates.length - 1]).toISOString().slice(0, 10) : null,
+    by_model: group((s) => s.model), by_task: group((s) => s.variant === "code" ? (s.task || "unclassified") : "non-code (no git repo)"),
+  };
+}
+
+const table = (title, rows, col) => {
+  const head = [col, "sessions", "median time", "median output", "git-checked", "committed"];
+  const body = rows.map((r) => [r.key, String(r.sessions), fmtDur(r.median_active_s), fmtTok(r.median_output_tokens), String(r.git_sessions), r.git_sessions ? pct(r.committed, r.git_sessions) : "-"]);
+  const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
+  const line = (c) => c.map((x, i) => (i ? x.padStart(w[i]) : x.padEnd(w[i]))).join("  ");
+  return [title, line(head), line(w.map((n) => "-".repeat(n))), ...body.map(line)].join("\n");
+};
+
+export function renderReport(sum, skipped) {
+  if (!sum.sessions) return "No Claude Code sessions found to report on (looked in ~/.claude/projects).";
+  const sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ");
+  return [
+    `${sum.sessions} sessions, ${sum.first} to ${sum.last}: ${sum.code} in git repositories, ${sum.normal} elsewhere.` + (sk ? ` Skipped: ${sk}.` : ""),
+    "", table("By model", sum.by_model, "model"), "", table("By task type (guessed from the first prompt, locally)", sum.by_task, "task"), "",
+    "'committed' = sessions in a git repo where you authored a commit between the session start and 30 minutes after its end. It is a lower bound on",
+    "success (work that landed), not a quality score. Nothing was sent anywhere: this report was computed on this machine.",
+  ].join("\n");
+}
+
+const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ input: process.stdin, output: process.stderr }); rl.question(q, (a) => { rl.close(); res(a.trim()); }); });
+const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
+
+export function buildCard(s, salt) {
+  if (s.variant !== "code" || !s.task) return null; // only code sessions with a recognizable task type are contributed
+  const card = { v: 2, variant: "code", task_type: s.task, model: s.model, harness: "claude-code", tokens: s.tok, measured: ["tokens"],
+    occurred_at: new Date(Math.floor(s.start / 86400000) * 86400000).toISOString(), self_outcome: "unknown" };
+  if (s.active >= 10) { card.duration_s = Math.min(s.active, 30 * 86400); card.measured.push("duration"); }
+  if (s.git.remote) card.repo_hash = createHmac("sha256", salt).update(s.git.remote).digest("hex").slice(0, 32);
+  if (s.git.commits) { card.self_outcome = "success"; if (s.git.scope?.files) card.scope = s.git.scope; }
+  if (!card.scope) card.size = sizeFromTokens(s.tok.out);
+  return card;
+}
+
+// deps: { device(), http(method, path, body, key), api }. Returns the process exit code.
+export async function run({ opt, rest, deps, out }) {
+  const flag = (k) => rest.includes("--" + k);
+  const since = opt("since") ? Date.parse(opt("since")) : 0;
+  if (opt("since") && !since) { console.error("ondorio: --since needs a date like 2026-01-31"); return 2; }
+  const exclude = rest.filter((x) => x.startsWith("--exclude=")).map((x) => x.slice(10)).filter(Boolean);
+  const { sessions, skipped, missing } = await scan({ since, exclude });
+  if (missing) { out("No Claude Code session logs found (~/.claude/projects). This command reads those logs; nothing else is supported yet."); return 0; }
+  const sum = summarize(sessions);
+  if (flag("json")) out(JSON.stringify({ ...sum, skipped }, null, 2)); else out(renderReport(sum, skipped));
+  if (!flag("contribute")) {
+    if (!flag("json")) out("\nWant this to help others choose models? `npx ondorio import --contribute` shows exactly what would be sent and asks first.");
+    return 0;
+  }
+
+  const state = readState();
+  const fresh = sessions.filter((s) => !state.sessions[s.sid]);
+  const cards = fresh.map((s) => ({ s, card: buildCard(s, "preview") })).filter((x) => x.card); // no device is registered until you say yes
+  const MAX = 35; // the server flags bursts of 40+ receipts per hour
+  const batch = cards.slice(0, MAX);
+  const unclassified = fresh.length - cards.length;
+  console.error(`\nContribution: ${cards.length} of ${sessions.length} sessions can be sent as anonymous cards (${sessions.length - fresh.length} already sent earlier; ${unclassified} not sent: not in a git repo or task type not recognized).`);
+  if (!batch.length) return 0;
+  const preview = { ...batch[0].card }; console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(preview, null, 2));
+  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote, whether work landed.\nNever sent: prompts, file or project names, repo names, branch names, commit messages, code. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
+  if (cards.length > MAX) console.error(`This run sends the first ${MAX}; re-run in an hour to send more (bursts are throttled server-side).`);
+  if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
+  const device = await deps.device();
+  let sent = 0;
+  for (const { s } of batch) {
+    const card = buildCard(s, device.salt);
+    try {
+      const r = await deps.http("POST", "/v1/receipts", card, device.key);
+      state.sessions[s.sid] = { receipt_id: r.receipt_id };
+      if (s.git.commits) { try { await deps.http("POST", "/v1/outcomes", { receipt_id: r.receipt_id, source: "client", committed: true }, device.key); state.sessions[s.sid].outcome = 200; } catch { /* outcome can be retried by settle */ } }
+      sent++; writeState(state);
+    } catch (e) {
+      if (e.status === 429) { console.error("Rate limited; stopping. Re-run later."); break; }
+      console.error("rejected:", e.message); state.sessions[s.sid] = { error: e.status || 1 }; writeState(state);
+    }
+  }
+  out(JSON.stringify({ contributed: sent }));
+  return 0;
+}
+
+function readState() { try { const j = JSON.parse(fs.readFileSync(STATE(), "utf8")); return { ...j, sessions: j.sessions || {} }; } catch { return { sessions: {} }; } }
+function writeState(s) { fs.mkdirSync(path.dirname(STATE()), { recursive: true }); fs.writeFileSync(STATE(), JSON.stringify(s, null, 2) + "\n", { mode: 0o600 }); }

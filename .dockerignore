@@ -1,0 +1,4 @@
+client
+.git
+*.db*
+site/design.md

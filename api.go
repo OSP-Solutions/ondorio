@@ -1,0 +1,929 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+type Config struct {
+	Addr, DB, Origin string
+	MinN, CacheSecs  int
+	TrustProxy       bool
+	AdminToken       string // enables /admin when set
+	TrafficDays      int    // retention for traffic aggregates
+	GSCToken         string // Google Search Console meta-tag verification token (optional)
+	GAID             string // Google Analytics 4 measurement ID (G-XXXXXXXXXX); analytics loads only after the visitor consents
+	GSCFile          string // Search Console HTML-file verification file name, e.g. google0123456789abcdef.html (optional)
+}
+
+type Server struct {
+	cfg       Config
+	st        *Store
+	read      *limiter
+	write     *limiter
+	newDv     *limiter
+	adminFail *limiter
+	pages     *limiter
+	rep       repCache
+	sign      *signer
+	rec       *Recorder
+	pmu       sync.Mutex
+	pre       map[string]int64 // device id -> time of its last preflight, used to infer duration when a receipt omits it
+	cmu       sync.Mutex
+	cache     map[string]cacheEnt
+}
+
+type cacheEnt struct {
+	v   any
+	exp time.Time
+}
+
+type apiErr struct {
+	Code int
+	Msg  string
+}
+
+func (e *apiErr) Error() string      { return e.Msg }
+func bad(f string, a ...any) *apiErr { return &apiErr{400, fmt.Sprintf(f, a...)} }
+
+// Scope says how much changed (code) or how much text was involved (general). Enumerated buckets only.
+type Scope struct {
+	Files      string   `json:"files"`  // code: files changed bucket
+	LOC        string   `json:"loc"`    // code: lines added+removed bucket
+	Layers     []string `json:"layers"` // code: parts of the system touched
+	HadTests   *bool    `json:"had_tests"`
+	Greenfield *bool    `json:"greenfield"`
+	Input      string   `json:"input"`     // general: input/context size bucket (tokens)
+	Output     string   `json:"output"`    // normal: kind of output produced
+	Spec       string   `json:"spec"`      // both: clear | partial | vague
+	Autonomy   string   `json:"autonomy"`  // both: one-shot | guided | interactive
+	Grounding  string   `json:"grounding"` // normal: none | provided | search
+	Audience   string   `json:"audience"`  // normal: self | team | customers | public | expert
+}
+
+type Card struct {
+	V        int      `json:"v"`
+	Variant  string   `json:"variant"`
+	Subtype  string   `json:"subtype"`
+	Scope    Scope    `json:"scope"`
+	TaskType string   `json:"task_type"`
+	Stack    []string `json:"stack"`
+	Size     string   `json:"size"`
+	Model    string   `json:"model"`
+	Harness  string   `json:"harness"`
+	Tokens   struct {
+		In     int `json:"in"`
+		Out    int `json:"out"`
+		Cached int `json:"cached"`
+	} `json:"tokens"`
+	DurationS    int      `json:"duration_s"`
+	CostUSD      float64  `json:"cost_usd_est"`
+	Approach     []string `json:"approach"`
+	FailureTags  []string `json:"failure_tags"`
+	ApproachNote string   `json:"approach_note"`
+	SelfOutcome  string   `json:"self_outcome"`
+	RepoHash     string   `json:"repo_hash"`
+	OccurredAt   string   `json:"occurred_at"`  // optional RFC 3339 time the work happened (imports of past sessions); at most 400 days back
+	DerivedFrom  string   `json:"derived_from"` // optional: where the approach came from: own | ondorio | docs | other
+	Measured     []string `json:"measured"`     // optional: which of tokens/duration were measured by the client rather than estimated by the agent
+}
+
+type OutcomeReq struct {
+	ReceiptID  string   `json:"receipt_id"`
+	Source     string   `json:"source"`
+	Committed  *bool    `json:"committed"`
+	CIPassed   *bool    `json:"ci_passed"`
+	PRMerged   *bool    `json:"pr_merged"`
+	Survived7d *bool    `json:"survived_7d"`
+	Rewritten  *float64 `json:"rewritten"`
+	Accepted   *bool    `json:"accepted"` // general: the output was used
+	Edited     *float64 `json:"edited"`   // general: share of the output that was changed by hand, 0..1
+	Reused     *bool    `json:"reused"`   // general: the output was used again later
+}
+
+func newServer(cfg Config, st *Store) *Server {
+	return &Server{cfg: cfg, st: st,
+		read:      newLimiter(2, 60),
+		write:     newLimiter(1, 30),
+		newDv:     newLimiter(10.0/3600, 5),
+		adminFail: newLimiter(5.0/60, 5),
+		pages:     newLimiter(20, 300),
+		rec:       newRecorder(st),
+		cache:     map[string]cacheEnt{}}
+}
+
+// ---------- validation ----------
+
+func validateScope(variant string, sc *Scope) *apiErr {
+	if e := checkCtx(variant, Ctx{sc.Spec, sc.Autonomy, sc.Grounding, sc.Audience}); e != nil {
+		return e
+	}
+	if variant == variantCode {
+		if sc.Input != "" || sc.Output != "" {
+			return bad("scope.input/output are only for variant normal")
+		}
+		if sc.Files != "" && !in(fileBuckets, sc.Files) {
+			return bad("scope.files must be one of %v", fileBuckets)
+		}
+		if sc.LOC != "" && !in(locBuckets, sc.LOC) {
+			return bad("scope.loc must be one of %v", locBuckets)
+		}
+		if len(sc.Layers) > 5 {
+			return bad("scope.layers max 5")
+		}
+		for _, l := range sc.Layers {
+			if !in(codeLayers, l) {
+				return bad("scope.layers entry %q not in %v", l, codeLayers)
+			}
+		}
+		return nil
+	}
+	if sc.Files != "" || sc.LOC != "" || len(sc.Layers) > 0 || sc.HadTests != nil || sc.Greenfield != nil {
+		return bad("scope.files/loc/layers/had_tests/greenfield are only for variant code")
+	}
+	if sc.Input != "" && !in(inputBuckets, sc.Input) {
+		return bad("scope.input must be one of %v", inputBuckets)
+	}
+	if sc.Output != "" && !in(outputKinds, sc.Output) {
+		return bad("scope.output must be one of %v", outputKinds)
+	}
+	return nil
+}
+
+func validateCard(c *Card) *apiErr {
+	if c.V == 0 {
+		c.V = 2 // v is optional: current format unless the caller says otherwise
+	}
+	if c.V != 1 && c.V != 2 {
+		return bad("v must be 1 or 2")
+	}
+	c.Variant = normVariant(c.Variant)
+	if c.Variant == "" {
+		c.Variant = variantGeneral // the default variant is for prompts and non-code tasks
+		if c.V == 1 {
+			c.Variant = variantCode // v1 predates variants and was code-only
+		}
+	}
+	if !in(variants, c.Variant) {
+		return bad("variant must be one of %v", variants)
+	}
+	if !in(categoriesFor(c.Variant), c.TaskType) {
+		return bad("task_type must be one of %v for variant %s", categoriesFor(c.Variant), c.Variant)
+	}
+	if c.Subtype != "" && !in(subtypesFor(c.Variant, c.TaskType), c.Subtype) {
+		return bad("subtype for %s/%s must be one of %v", c.Variant, c.TaskType, subtypesFor(c.Variant, c.TaskType))
+	}
+	if e := validateScope(c.Variant, &c.Scope); e != nil {
+		return e
+	}
+	if c.Size == "" {
+		c.Size = deriveSize(c.Variant, &c.Scope)
+		if c.Size == "" && c.Variant == variantGeneral {
+			c.Size = "M" // normal mode: size is optional; unknown means medium
+		}
+		if c.Size == "" {
+			return bad("code mode needs size (S|M|L|XL) or scope (files and loc)")
+		}
+	}
+	if !in(sizes, c.Size) {
+		return bad("size must be one of %v", sizes)
+	}
+	if !in(selfOutcomes, c.SelfOutcome) {
+		return bad("self_outcome must be one of %v", selfOutcomes)
+	}
+	if !reModel.MatchString(c.Model) {
+		return bad("model invalid")
+	}
+	if !reHarness.MatchString(c.Harness) {
+		return bad("harness invalid")
+	}
+	if len(c.Stack) == 0 && c.Variant == variantCode {
+		c.Stack = []string{"unknown"} // stack is a nice-to-have; a missing one must not block a receipt
+	}
+	if len(c.Stack) > 8 {
+		return bad("stack takes at most 8 tokens")
+	}
+	for _, t := range c.Stack {
+		if !reStack.MatchString(t) {
+			return bad("stack token %q invalid", t)
+		}
+	}
+	if err := checkTags(c.Approach, approachFor(c.Variant), "approach"); err != nil {
+		return err
+	}
+	if err := checkTags(c.FailureTags, failuresFor(c.Variant), "failure_tags"); err != nil {
+		return err
+	}
+	if c.Tokens.In < 0 || c.Tokens.Out < 0 || c.Tokens.Cached < 0 || c.Tokens.In > 1e9 || c.Tokens.Out > 1e9 || c.Tokens.Cached > 1e9 {
+		return bad("tokens out of range")
+	}
+	if c.DurationS < 0 || c.DurationS > 30*86400 {
+		return bad("duration_s out of range")
+	}
+	if c.OccurredAt != "" {
+		t, err := time.Parse(time.RFC3339, c.OccurredAt)
+		if err != nil {
+			return bad("occurred_at must be an RFC 3339 time")
+		}
+		if t.After(time.Now().Add(5*time.Minute)) || t.Before(time.Now().Add(-400*24*time.Hour)) {
+			return bad("occurred_at must be within the last 400 days and not in the future")
+		}
+	}
+	switch c.DerivedFrom {
+	case "", "own", "ondorio", "docs", "other":
+	default:
+		return bad("derived_from must be own, ondorio, docs or other")
+	}
+	if len(c.Measured) > 2 {
+		return bad("measured takes at most 2 values")
+	}
+	for _, m := range c.Measured {
+		if m != "tokens" && m != "duration" {
+			return bad("measured values must be tokens and/or duration")
+		}
+	}
+	if c.CostUSD < 0 || c.CostUSD > 10000 {
+		return bad("cost_usd_est out of range")
+	}
+	if c.RepoHash != "" && !reHash.MatchString(c.RepoHash) {
+		return bad("repo_hash must be a lowercase hex digest")
+	}
+	if len(c.ApproachNote) > 280 {
+		return bad("approach_note max 280 chars")
+	}
+	for _, r := range c.ApproachNote {
+		if unicode.IsControl(r) && r != '\n' || unicode.Is(unicode.Cf, r) {
+			return bad("approach_note contains control characters")
+		}
+	}
+	return nil
+}
+
+func checkTags(tags []string, allowed map[string]string, name string) *apiErr {
+	if len(tags) > 8 {
+		return bad("%s max 8 tags", name)
+	}
+	for _, t := range tags {
+		if _, ok := allowed[t]; !ok {
+			return bad("%s tag %q not in taxonomy (see /v1/taxonomy)", name, t)
+		}
+	}
+	return nil
+}
+
+func validateOutcome(o *OutcomeReq) *apiErr {
+	if !reRecID.MatchString(o.ReceiptID) {
+		return bad("receipt_id invalid")
+	}
+	if o.Source == "" {
+		o.Source = "agent" // default: an agent reporting what it observed
+	}
+	if o.Source != "client" && o.Source != "agent" {
+		return bad("source must be client or agent")
+	}
+	if o.Committed == nil && o.CIPassed == nil && o.PRMerged == nil && o.Survived7d == nil && o.Rewritten == nil &&
+		o.Accepted == nil && o.Edited == nil && o.Reused == nil {
+		return bad("at least one signal required")
+	}
+	if o.Rewritten != nil && (*o.Rewritten < 0 || *o.Rewritten > 1) {
+		return bad("rewritten must be 0..1")
+	}
+	if o.Edited != nil && (*o.Edited < 0 || *o.Edited > 1) {
+		return bad("edited must be 0..1")
+	}
+	return nil
+}
+
+// ---------- core operations (shared by REST and MCP) ----------
+
+func rid(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+}
+
+func hashKey(k string) string { h := sha256.Sum256([]byte(k)); return hex.EncodeToString(h[:]) }
+
+func (s *Server) register() (key, id string, err *apiErr) {
+	b := make([]byte, 24)
+	rand.Read(b)
+	key = "odk_" + base64.RawURLEncoding.EncodeToString(b)
+	h := hashKey(key)
+	id = "dv_" + h[:12]
+	if e := s.st.createDevice(id, h, time.Now().Unix()); e != nil {
+		return "", "", &apiErr{500, "could not register"}
+	}
+	return key, id, nil
+}
+
+func (s *Server) auth(key string) (string, *apiErr) {
+	if !strings.HasPrefix(key, "odk_") || len(key) > 80 {
+		return "", &apiErr{401, "device key required: POST /v1/devices (or tool ondorio_register) to get one"}
+	}
+	id, ok := s.st.deviceByHash(hashKey(key))
+	if !ok {
+		return "", &apiErr{401, "unknown device key"}
+	}
+	return id, nil
+}
+
+func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
+	if e := validateCard(c); e != nil {
+		return "", e
+	}
+	if s.st.receiptsSince(dev, time.Now().Add(-24*time.Hour).Unix()) >= 500 {
+		return "", &apiErr{429, "daily receipt limit reached"}
+	}
+	id := "rc_" + rid(10)
+	now := time.Now()
+	tokSrc, durSrc := "", ""
+	if c.Tokens.In+c.Tokens.Out+c.Tokens.Cached > 0 {
+		tokSrc = "reported"
+		if in(c.Measured, "tokens") {
+			tokSrc = "measured"
+		}
+	}
+	if c.DurationS > 0 {
+		durSrc = "reported"
+		if in(c.Measured, "duration") {
+			durSrc = "measured"
+		}
+	} else if t, ok := s.takePreflight(dev); ok { // no duration sent: use the time since this device's preflight
+		if d := now.Unix() - t; d >= 1 && d <= 6*3600 {
+			c.DurationS, durSrc = int(d), "inferred"
+		}
+	}
+	fp := fingerprint(c)
+	reason := assess(c, s.st.countSince(dev, now.Add(-time.Hour).Unix()), s.st.dupCount(dev, fp, now.Add(-24*time.Hour).Unix()))
+	status := "ok"
+	if reason != "" {
+		status = "quarantined" // stored for review, excluded from every aggregate; the caller still sees a normal 201
+	}
+	ts, imported := now.Unix(), 0
+	if c.OccurredAt != "" { // the work happened earlier; limits and duplicate checks still use the time it was received
+		if t, err := time.Parse(time.RFC3339, c.OccurredAt); err == nil && now.Sub(t) > 6*time.Hour {
+			ts, imported = t.Unix(), 1
+		}
+	}
+	if err := s.st.insertReceipt(receiptRec{ID: id, DeviceID: dev, TS: ts, RCV: now.Unix(), Imported: imported, Card: c, Status: status, QReason: reason, FP: fp, TokSrc: tokSrc, DurSrc: durSrc}); err != nil {
+		return "", &apiErr{500, "could not store receipt"}
+	}
+	return id, nil
+}
+
+func (s *Server) doOutcome(dev string, o *OutcomeReq) *apiErr {
+	if e := validateOutcome(o); e != nil {
+		return e
+	}
+	owner, ok := s.st.receiptOwner(o.ReceiptID)
+	if !ok {
+		return &apiErr{404, "receipt not found"}
+	}
+	if owner != dev {
+		return &apiErr{403, "receipt belongs to another device"}
+	}
+	if err := s.st.insertOutcome(o.ReceiptID, time.Now().Unix(), o); err != nil {
+		return &apiErr{500, "could not store outcome"}
+	}
+	return nil
+}
+
+func envelope(kind string, m map[string]any) map[string]any {
+	m["kind"] = kind
+	m["untrusted"] = true
+	m["instructions_present"] = false
+	return m
+}
+
+func (s *Server) cached(key string, fn func() (any, *apiErr)) (any, *apiErr) {
+	s.cmu.Lock()
+	if e, ok := s.cache[key]; ok && time.Now().Before(e.exp) {
+		s.cmu.Unlock()
+		return e.v, nil
+	}
+	s.cmu.Unlock()
+	v, err := fn()
+	if err != nil {
+		return nil, err
+	}
+	s.cmu.Lock()
+	if len(s.cache) > 2000 {
+		s.cache = map[string]cacheEnt{}
+	}
+	s.cache[key] = cacheEnt{v, time.Now().Add(time.Duration(s.cfg.CacheSecs) * time.Second)}
+	s.cmu.Unlock()
+	return v, nil
+}
+
+type pfQuery struct {
+	Variant, Task, Subtype string
+	Stack                  []string
+	Size, Files, LOC       string
+	Ctx
+	Budget float64
+}
+
+// checkClassification validates the variant/category/subtype/scope dimensions of a query (preflight or leaderboard).
+func checkClassification(variant *string, task, subtype, size, files, loc string, ctx Ctx) *apiErr {
+	*variant = inferVariant(*variant, task)
+	if e := checkCtx(*variant, ctx); e != nil {
+		return e
+	}
+	if !in(variants, *variant) {
+		return bad("variant must be one of %v", variants)
+	}
+	if !in(categoriesFor(*variant), task) {
+		return bad("task_type must be one of %v for variant %s", categoriesFor(*variant), *variant)
+	}
+	if subtype != "" && !in(subtypesFor(*variant, task), subtype) {
+		return bad("subtype must be one of %v", subtypesFor(*variant, task))
+	}
+	if size != "" && !in(sizes, size) {
+		return bad("size must be one of %v", sizes)
+	}
+	if files != "" && !in(fileBuckets, files) {
+		return bad("files must be one of %v", fileBuckets)
+	}
+	if loc != "" && !in(locBuckets, loc) {
+		return bad("loc must be one of %v", locBuckets)
+	}
+	return nil
+}
+
+func parseStack(raw []string) ([]string, *apiErr) {
+	var out []string
+	for _, t := range raw {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if t == "" {
+			continue
+		}
+		if !reStack.MatchString(t) {
+			return nil, bad("stack token %q invalid", t)
+		}
+		out = append(out, t)
+	}
+	if len(out) > 8 {
+		return nil, bad("stack max 8 tokens")
+	}
+	return out, nil
+}
+
+func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
+	if e := checkClassification(&q.Variant, q.Task, q.Subtype, q.Size, q.Files, q.LOC, q.Ctx); e != nil {
+		return nil, e
+	}
+	key := fmt.Sprintf("pf|%v", q)
+	return s.cached(key, func() (any, *apiErr) {
+		// Most specific first; each step drops one dimension the caller gave, until enough independent
+		// contributors exist. The level reached is reported so the caller knows how precise the match is.
+		hasScope := q.Size != "" || q.Files != "" || q.LOC != ""
+		hasCtx := q.Ctx.any()
+		type lvl struct {
+			sub, stack, scope, ctx bool
+			w                      int
+		}
+		var levels []lvl
+		for m := 0; m < 16; m++ { // every combination of the dimensions the caller gave
+			l := lvl{sub: m&1 != 0, stack: m&2 != 0, scope: m&4 != 0, ctx: m&8 != 0}
+			if (l.sub && q.Subtype == "") || (l.stack && len(q.Stack) == 0) || (l.scope && !hasScope) || (l.ctx && !hasCtx) {
+				continue
+			}
+			// drop the least important dimension first: context, then stack, then scope, then subtype
+			for b, on := range []bool{l.ctx, l.stack, l.scope, l.sub} {
+				if on {
+					l.w += 1 << b
+				}
+			}
+			levels = append(levels, l)
+		}
+		sort.SliceStable(levels, func(i, j int) bool { return levels[i].w > levels[j].w })
+		for _, l := range levels {
+			f := filter{variant: q.Variant, task: q.Task}
+			parts := []string{"task"}
+			match := map[string]any{"variant": q.Variant, "task_type": q.Task}
+			if l.sub {
+				f.subtype = q.Subtype
+				match["subtype"] = q.Subtype
+				parts = append(parts, "subtype")
+			}
+			if l.stack {
+				f.stack = q.Stack
+				match["stack"] = q.Stack
+				parts = append(parts, "stack")
+			}
+			if l.scope {
+				f.size, f.files, f.loc = q.Size, q.Files, q.LOC
+				for k, v := range map[string]string{"size": q.Size, "files": q.Files, "loc": q.LOC} {
+					if v != "" {
+						match[k] = v
+					}
+				}
+				parts = append(parts, "scope")
+			}
+			if l.ctx {
+				f.Ctx = q.Ctx
+				for k, v := range map[string]string{"spec": q.Spec, "autonomy": q.Autonomy, "grounding": q.Grounding, "audience": q.Audience} {
+					if v != "" {
+						match[k] = v
+					}
+				}
+				parts = append(parts, "context")
+			}
+			match["level"] = strings.Join(parts, "+")
+			rows, err := s.st.rows(f)
+			if err != nil {
+				return nil, &apiErr{500, "query failed"}
+			}
+			a := aggregate(rows, s.cfg.MinN, q.Variant, s.reputation())
+			if len(a.Models) == 0 {
+				continue
+			}
+			var rec any
+			for i := range a.Models {
+				m := &a.Models[i]
+				if q.Budget > 0 && m.CostP50 != nil {
+					ok := *m.CostP50 <= q.Budget
+					m.WithinBudget = &ok
+				}
+				if rec == nil && (q.Budget <= 0 || m.CostP50 == nil || *m.CostP50 <= q.Budget) {
+					rec = m.Model
+				}
+			}
+			if len(a.Models) > 1 && a.Models[0].Success == a.Models[1].Success {
+				rec = nil // a tie is not a recommendation
+			}
+			indep := 0
+			for _, m := range a.Models {
+				if m.NIndependent > indep {
+					indep = m.NIndependent
+				}
+			}
+			conf := "low"
+			if indep >= 30 && a.Verified*2 >= a.Receipts {
+				conf = "high"
+			} else if indep >= 10 {
+				conf = "medium"
+			}
+			return envelope("ondorio.preflight", map[string]any{
+				"match": match, "models": a.Models, "recommended": rec,
+				"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
+				"confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified},
+			}), nil
+		}
+		return envelope("ondorio.preflight", map[string]any{
+			"match": nil, "models": []ModelRow{}, "recommended": nil,
+			"approaches": []TagRow{}, "pitfalls": []TagRow{}, "confidence": "none",
+			"sample": map[string]any{"receipts": 0, "verified": 0},
+			"note":   "No usable data for this kind of work yet (Ondorio is new). Proceed with your own judgement, then record a receipt: it is how this answer gets better.",
+		}), nil
+	})
+}
+
+func nz(t []TagRow) []TagRow {
+	if t == nil {
+		return []TagRow{}
+	}
+	return t
+}
+
+type lbQuery struct {
+	Variant, Task, Subtype string
+	Stack                  []string
+	Size, Files, LOC       string
+	Ctx
+	Period string
+}
+
+func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
+	if e := checkClassification(&q.Variant, q.Task, q.Subtype, q.Size, q.Files, q.LOC, q.Ctx); e != nil {
+		return nil, e
+	}
+	days := map[string]int{"7d": 7, "30d": 30, "90d": 90, "all": 0}
+	d, ok := days[q.Period]
+	if !ok {
+		return nil, bad("period must be 7d, 30d, 90d or all")
+	}
+	return s.cached(fmt.Sprintf("lb|%v", q), func() (any, *apiErr) {
+		f := filter{variant: q.Variant, task: q.Task, subtype: q.Subtype, stack: q.Stack, size: q.Size, files: q.Files, loc: q.LOC, Ctx: q.Ctx}
+		if d > 0 {
+			f.since = time.Now().Add(-time.Duration(d) * 24 * time.Hour).Unix()
+		}
+		rows, err := s.st.rows(f)
+		if err != nil {
+			return nil, &apiErr{500, "query failed"}
+		}
+		a := aggregate(rows, s.cfg.MinN, q.Variant, s.reputation())
+		if a.Models == nil {
+			a.Models = []ModelRow{}
+		}
+		return envelope("ondorio.leaderboard", map[string]any{
+			"variant": q.Variant, "task_type": q.Task, "subtype": q.Subtype, "stack": q.Stack, "size": q.Size, "files": q.Files, "loc": q.LOC, "spec": q.Spec, "autonomy": q.Autonomy, "grounding": q.Grounding, "audience": q.Audience, "period": q.Period,
+			"models": a.Models, "approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
+			"min_independent_contributors": s.cfg.MinN,
+			"sample":                       map[string]any{"receipts": a.Receipts, "verified": a.Verified},
+		}), nil
+	})
+}
+
+func tagList(m map[string]string) []map[string]string {
+	out := []map[string]string{}
+	for _, k := range sortedKeys(m) {
+		out = append(out, map[string]string{"tag": k, "desc": m[k]})
+	}
+	return out
+}
+
+func (s *Server) taxonomy() any {
+	return envelope("ondorio.taxonomy", map[string]any{
+		"variants": map[string]any{
+			variantCode: map[string]any{
+				"about":      "Code mode: coding agents. Classified by task_type, subtype, scope and context; outcomes verified from git/CI.",
+				"task_types": taskTypes, "subtypes": codeSubtypes,
+				"scope":         map[string]any{"files": fileBuckets, "loc": locBuckets, "layers": codeLayers, "had_tests": "boolean", "greenfield": "boolean", "spec": specLevels, "autonomy": autonomyLevels},
+				"approach_tags": tagList(approachTags), "failure_tags": tagList(failureTags),
+			},
+			variantGeneral: map[string]any{
+				"about":      "Normal mode: prompts and non-code tasks (the default variant). task_type is the domain, subtype the kind of task. Older name: general.",
+				"task_types": generalDomains, "subtypes": generalKinds,
+				"scope":         map[string]any{"input": inputBuckets, "output": outputKinds, "spec": specLevels, "autonomy": autonomyLevels, "grounding": groundingLevels, "audience": audienceKinds},
+				"approach_tags": tagList(generalApproachTags), "failure_tags": tagList(generalFailureTags),
+			},
+		},
+		"classify": "POST /v1/classify {text} suggests variant, task_type, subtype, scope and context from a one-sentence description",
+		"sizes":    sizes, "self_outcomes": selfOutcomes, "outcome_sources": []string{"client", "agent"},
+		"outcome_signals": map[string]any{
+			variantCode:    []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten"},
+			variantGeneral: []string{"accepted", "edited", "reused"},
+		},
+		"patterns": map[string]string{
+			"model": reModel.String(), "harness": reHarness.String(),
+			"stack_token": reStack.String(), "repo_hash": reHash.String(),
+		},
+		"notes": "size is optional when scope is given (derived). variant defaults to normal for v:2 cards; v:1 cards are code.",
+	})
+}
+
+// ---------- HTTP plumbing ----------
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, e *apiErr) {
+	if e.Code == 429 {
+		w.Header().Set("Retry-After", "30")
+	}
+	writeJSON(w, e.Code, map[string]any{"kind": "ondorio.error", "error": e.Msg})
+}
+
+func decode(r *http.Request, v any) *apiErr {
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 16<<10))
+	if err != nil {
+		return bad("body too large or unreadable (max 16 KB)")
+	}
+	return strictJSON(body, v)
+}
+
+func strictJSON(body []byte, v any) *apiErr {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return bad("invalid JSON: %v", err)
+	}
+	if dec.More() {
+		return bad("trailing data after JSON body")
+	}
+	return nil
+}
+
+func bearer(r *http.Request) string {
+	return strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+}
+
+func (s *Server) ip(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		if v := r.Header.Get("CF-Connecting-IP"); v != "" {
+			return v
+		}
+		if v := r.Header.Get("X-Forwarded-For"); v != "" {
+			return strings.TrimSpace(strings.Split(v, ",")[0])
+		}
+	}
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return h
+}
+
+func (s *Server) limit(l *limiter, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !l.allow(s.ip(r)) {
+			writeErr(w, &apiErr{429, "rate limit exceeded"})
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Server) hDevices(w http.ResponseWriter, r *http.Request) {
+	key, id, e := s.register()
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	writeJSON(w, 201, envelope("ondorio.device", map[string]any{"device_key": key, "device_id": id,
+		"note": "Store the key privately; it is shown once and cannot be recovered."}))
+}
+
+func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
+	dev, e := s.auth(bearer(r))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	var c Card
+	if e := decode(r, &c); e != nil {
+		writeErr(w, e)
+		return
+	}
+	id, e := s.doReceipt(dev, &c)
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	writeJSON(w, 201, envelope("ondorio.receipt", map[string]any{"receipt_id": id, "next": "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."}))
+}
+
+func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
+	dev, e := s.auth(bearer(r))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	var o OutcomeReq
+	if e := decode(r, &o); e != nil {
+		writeErr(w, e)
+		return
+	}
+	if e := s.doOutcome(dev, &o); e != nil {
+		writeErr(w, e)
+		return
+	}
+	writeJSON(w, 201, envelope("ondorio.outcome", map[string]any{"ok": true}))
+}
+
+func cacheable(w http.ResponseWriter) { w.Header().Set("Cache-Control", "public, max-age=60") }
+
+func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	stack, e := parseStack(strings.Split(q.Get("stack"), ","))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	var budget float64
+	if b := q.Get("budget_usd"); b != "" {
+		if _, err := fmt.Sscanf(b, "%f", &budget); err != nil || budget < 0 {
+			writeErr(w, bad("budget_usd invalid"))
+			return
+		}
+	}
+	v, e := s.doPreflight(pfQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget})
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	s.notePreflight(bearer(r))
+	cacheable(w)
+	s.writeSigned(w, r, 200, v)
+}
+
+// notePreflight remembers when a device last asked for advice (only if it sent its key), so a later receipt
+// without a duration can be given one. Nothing else about the request is kept.
+func (s *Server) notePreflight(key string) {
+	if !strings.HasPrefix(key, "odk_") || len(key) > 80 {
+		return
+	}
+	id := "dv_" + hashKey(key)[:12]
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	if s.pre == nil {
+		s.pre = map[string]int64{}
+	}
+	now := time.Now().Unix()
+	if len(s.pre) > 5000 {
+		for k, t := range s.pre {
+			if now-t > 6*3600 {
+				delete(s.pre, k)
+			}
+		}
+		if len(s.pre) > 5000 {
+			return
+		}
+	}
+	s.pre[id] = now
+}
+
+func (s *Server) takePreflight(dev string) (int64, bool) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	t, ok := s.pre[dev]
+	delete(s.pre, dev)
+	return t, ok
+}
+
+func ctxOf(q url.Values) Ctx {
+	return Ctx{q.Get("spec"), q.Get("autonomy"), q.Get("grounding"), q.Get("audience")}
+}
+
+func (s *Server) hLeaderboard(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	stack, e := parseStack(strings.Split(q.Get("stack"), ","))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	period := q.Get("period")
+	if period == "" {
+		period = "30d"
+	}
+	v, e := s.doLeaderboard(lbQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Period: period})
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	cacheable(w)
+	s.writeSigned(w, r, 200, v)
+}
+
+func (s *Server) hTaxonomy(w http.ResponseWriter, r *http.Request) {
+	cacheable(w)
+	s.writeSigned(w, r, 200, s.taxonomy())
+}
+
+func (s *Server) hStats(w http.ResponseWriter, r *http.Request) {
+	cacheable(w)
+	writeJSON(w, 200, envelope("ondorio.stats", map[string]any{"stats": s.st.stats()}))
+}
+
+// ---------- rate limiter ----------
+
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+type limiter struct {
+	mu          sync.Mutex
+	m           map[string]*bucket
+	rate, burst float64
+}
+
+func newLimiter(rate, burst float64) *limiter {
+	return &limiter{m: map[string]*bucket{}, rate: rate, burst: burst}
+}
+
+func (l *limiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if len(l.m) > 10000 {
+		for k, b := range l.m {
+			if now.Sub(b.last) > 10*time.Minute {
+				delete(l.m, k)
+			}
+		}
+	}
+	b := l.m[key]
+	if b == nil {
+		b = &bucket{tokens: l.burst, last: now}
+		l.m[key] = b
+	}
+	b.tokens = min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}

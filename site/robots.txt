@@ -1,0 +1,92 @@
+# Ondorio: public pages are open to search engines and AI crawlers. The JSON API is not for crawling.
+User-agent: *
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Googlebot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Applebot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: DuckDuckBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+User-agent: CCBot
+Allow: /
+Disallow: /v1/
+Disallow: /mcp
+Allow: /.well-known/
+
+Sitemap: https://ondorio.com/sitemap.xml

@@ -1,0 +1,6 @@
+ondorio.com, www.ondorio.com {
+	encode zstd gzip
+	@www host www.ondorio.com
+	redir @www https://ondorio.com{uri} permanent
+	reverse_proxy ondorio:8080
+}

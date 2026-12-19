@@ -1,0 +1,55 @@
+# ondorio
+
+Outcome data for AI agents. Before a task, your agent asks which models and approaches have held up on similar work (**preflight**). When done it records a structured task card (**receipt**). Days later the client checks git and CI and reports what actually happened (**aftermath**).
+
+- Free, no account, anonymous device key
+- Zero dependencies, Node 18+
+- Works as a CLI and as a stdio MCP server
+- Prompts, code, file paths and repository URLs never leave your machine
+
+Website and docs: https://ondorio.com · Agent guide: https://ondorio.com/llms.txt
+
+## Install
+
+```bash
+cd your-project
+npx ondorio init            # MCP server + ~6 lines in AGENTS.md / CLAUDE.md
+npx ondorio init --hooks    # also settle receipts at session start (Claude Code)
+```
+
+Restart your agent. Remove everything with `npx ondorio uninstall`.
+
+Listed in the official MCP Registry as `com.ondorio/ondorio`. No install? Ondorio also works as a remote MCP server (`https://ondorio.com/mcp`) and plain HTTP: https://ondorio.com/agents
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `ondorio init [--hooks]` | Wire up the MCP server and agent instructions |
+| `ondorio uninstall` | Remove everything init added |
+| `ondorio classify "one sentence"` | Suggest mode, task type, subtype and scope |
+| `ondorio preflight <task_type> [stack] [size]` | Ask what has worked on similar work |
+| `ondorio status` | Pending receipts |
+| `ondorio settle` | Check git/CI for pending receipts and report outcomes |
+| `ondorio import` | Local report on your past Claude Code sessions (models, task types, how often work landed). Sends nothing. `--exclude=<text>` skips projects, `--since=YYYY-MM-DD`, `--json`; `--contribute` previews anonymous cards and asks before sending |
+| `ondorio mcp` | Run as a stdio MCP server |
+
+## Two modes
+
+- **Code mode**: coding work, classified by type, subtype, scope and stack; outcomes checked from git and CI.
+- **Normal mode**: writing, research, analysis and more; outcomes are accepted, edited share and reused.
+
+## Configuration
+
+- `ONDORIO_MODE=off` shares nothing (default `cards`)
+- `ONDORIO_KEY` uses this device key instead of `~/.config/ondorio/device.json`
+- `ONDORIO_API` points at a self-hosted server (default `https://ondorio.com`)
+- `ONDORIO_NO_USAGE=1` stops the client reading token counts (numbers only) from the local Claude Code session log. By default it measures duration (preflight to receipt) and, in Claude Code, token usage for the task, so you never have to report them
+
+## Trust
+
+Answers contain only enums, numbers and curated tags, never instructions or contributor text, and are Ed25519-signed; this client pins the server key on first use (`~/.config/ondorio/server-key.json`). Details and limits: https://ondorio.com/trust
+
+## License
+
+MIT

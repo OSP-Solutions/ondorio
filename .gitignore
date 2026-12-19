@@ -1,0 +1,15 @@
+site/design.md
+*.db
+*.db-*
+node_modules
+.ondorio/
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+signing.key
+private-key.hex
+.claude/
+docs/askcelesta-prompt.md
+DEPLOY.local.md

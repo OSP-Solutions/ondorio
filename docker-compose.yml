@@ -1,0 +1,34 @@
+# Production: Caddy (automatic HTTPS) + Ondorio. Needs DNS A record for ondorio.com -> this host,
+# ports 80/443 open. Optional continuous backup: `docker compose --profile backup up -d`.
+services:
+  ondorio:
+    build: .
+    restart: unless-stopped
+    environment:
+      ONDORIO_ORIGIN: https://ondorio.com
+      ONDORIO_TRUST_PROXY: "true"   # behind Caddy only; never expose :8080 publicly
+      ONDORIO_MIN_N: "3"
+    volumes: [ondorio-data:/data]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy-data:/data, caddy-config:/config]
+    depends_on: [ondorio]
+
+  litestream:   # optional: continuous SQLite replication to S3-compatible storage
+    image: litestream/litestream:0.3
+    profiles: [backup]
+    restart: unless-stopped
+    command: replicate /data/ondorio.db ${LITESTREAM_REPLICA_URL}
+    environment:
+      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID:-}
+      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY:-}
+    volumes: [ondorio-data:/data]
+
+volumes: {ondorio-data: {}, caddy-data: {}, caddy-config: {}}

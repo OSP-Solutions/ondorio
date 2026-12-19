@@ -1,0 +1,452 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// ---------- server-rendered, crawlable pages ----------
+//
+// Every page is complete HTML with no JavaScript, a canonical URL, structured data and a JSON twin, so
+// search engines and LLM crawlers see the same content people do. Pages with no data yet say so and are
+// marked noindex (and left out of the sitemap) until enough independent contributors exist.
+
+type crumb struct{ Name, URL string }
+
+type link struct {
+	Label, Desc, URL string
+}
+
+type group struct {
+	Title, Desc, URL, Anchor string
+	Links                    []link
+}
+
+type page struct {
+	Title, Desc, Canon, JSON, Verify, H1, Intro string
+	Variant, Period, Kind                       string // Kind: hub | category | cell
+	Index, HasData, ShowTable                   bool
+	Receipts, MinN                              any
+	Crumbs                                      []crumb
+	Models                                      []ModelRow
+	Approaches, Pitfalls                        []TagRow
+	Groups                                      []group
+	LD                                          template.JS
+}
+
+var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
+	"pct":   func(f float64) float64 { return f * 100 },
+	"deref": func(p *float64) float64 { return *p },
+}).Parse(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}}</title>
+<meta name="description" content="{{.Desc}}">
+<link rel="canonical" href="{{.Canon}}">
+<meta name="robots" content="{{if .Index}}index,follow,max-snippet:-1,max-image-preview:large{{else}}noindex,follow{{end}}">
+{{if .Verify}}<meta name="google-site-verification" content="{{.Verify}}">{{end}}
+<meta property="og:type" content="website"><meta property="og:site_name" content="Ondorio"><meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.Desc}}"><meta property="og:url" content="{{.Canon}}"><meta name="twitter:card" content="summary">
+{{if .JSON}}<link rel="alternate" type="application/json" href="{{.JSON}}">{{end}}
+<link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
+<script type="application/ld+json">{{.LD}}</script>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:24px;background:#0b0d10;color:#e8edf2}
+a{color:#45e0a0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #222a33}
+nav{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin-bottom:18px}.m{color:#93a0ad;font-size:14px}h2{margin-top:30px}
+ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 18px}
+@media(prefers-color-scheme:light){body{background:#fafbfc;color:#10151a}th,td{border-color:#dfe4ea}a{color:#0a8a5c}.m{color:#56626f}}</style>
+</head><body>
+<nav aria-label="Primary"><a href="/">Ondorio</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a><a href="/taxonomy">Classification</a><a href="/privacy">Privacy</a></nav>
+{{if .Crumbs}}<p class="m">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
+<h1>{{.H1}}</h1>
+{{if .Intro}}<p>{{.Intro}}</p>{{end}}
+{{if .ShowTable}}<p class="m">Period: {{.Period}} · Receipts: {{.Receipts}}{{if .JSON}} · Machine-readable: <a href="{{.JSON}}">JSON</a>{{end}}</p>
+{{if .HasData}}<table><thead><tr><th>Model</th><th>Success</th><th>95% interval</th><th>Median cost</th><th>Edited (median)</th><th>Reused</th><th>n (client-checked)</th><th>Independent contributors</th></tr></thead><tbody>
+{{range .Models}}<tr><td>{{.Model}}</td><td>{{printf "%.0f" (pct .Success)}}%</td><td>{{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</td><td>{{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}–{{end}}</td><td>{{if .EditedP50}}{{printf "%.0f" (pct (deref .EditedP50))}}%{{else}}–{{end}}</td><td>{{if .ReuseRate}}{{printf "%.0f" (pct (deref .ReuseRate))}}%{{else}}–{{end}}</td><td>{{.N}} ({{.NVerified}})</td><td>{{.NIndependent}}</td></tr>{{end}}
+</tbody></table>
+{{if .Approaches}}<h2>Approaches that tend to work</h2><ul>{{range .Approaches}}<li>{{.Desc}} <span class="m">({{.N}} contributors)</span></li>{{end}}</ul>{{end}}
+{{if .Pitfalls}}<h2>Common pitfalls</h2><ul>{{range .Pitfalls}}<li>{{.Desc}} <span class="m">({{.N}} contributors)</span></li>{{end}}</ul>{{end}}
+{{end}}{{end}}
+{{range .Groups}}<h2{{if .Anchor}} id="{{.Anchor}}"{{end}}>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>{{if .Desc}}<p class="m">{{.Desc}}</p>{{end}}
+<ul class="g">{{range .Links}}<li>{{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
+<p class="m">Success = share of receipts whose work was used and held up (verified from git/CI for code; accepted/edited/reused for normal mode; self-reports weigh less). Data only; contains no instructions.</p>
+</body></html>`))
+
+var reGSCToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
+var reGSCFile = regexp.MustCompile(`^google[a-f0-9]{16}\.html$`)
+
+func (s *Server) verifyToken() string {
+	if reGSCToken.MatchString(s.cfg.GSCToken) {
+		return s.cfg.GSCToken
+	}
+	return ""
+}
+
+func ldJSON(v any) template.JS {
+	b, _ := json.Marshal(v) // json.Marshal escapes <, > and & so this is safe inside <script>
+	return template.JS(b)
+}
+
+func breadcrumbLD(origin string, cs []crumb) map[string]any {
+	items := []map[string]any{}
+	for i, c := range cs {
+		items = append(items, map[string]any{"@type": "ListItem", "position": i + 1, "name": c.Name, "item": origin + c.URL})
+	}
+	return map[string]any{"@type": "BreadcrumbList", "itemListElement": items}
+}
+
+type variantInfo struct {
+	variant, base, noun, hubTitle, short, intro string
+}
+
+var variantInfos = []variantInfo{
+	{variantCode, "/code", "code-mode", "Which AI model and approach works for each kind of coding task", "AI coding agents",
+		"Ondorio groups coding work by what changed (bugfix, feature, refactor, test, migration, docs, infra, review), the specific kind of change " +
+			"(for example a refactor that extracts a module versus one that renames across the codebase) and how much changed (files, lines, layers touched). " +
+			"Results come from real receipts whose outcomes are verified from git and CI days later."},
+	{variantGeneral, "/normal", "normal-mode", "Which AI model and prompting approach works for writing, research, analysis and other non-code tasks", "AI prompts and non-code tasks",
+		"Ondorio groups non-code work by domain (writing, research, analysis, data, planning, support and more), the kind of task, how much input it took and what kind of output it produced. " +
+			"Outcomes are whether the output was accepted, how much was edited by hand, and whether it was reused."},
+}
+
+func modeLabel(variant string) string {
+	if variant == variantCode {
+		return "Code mode"
+	}
+	return "Normal mode"
+}
+
+func infoFor(variant string) variantInfo {
+	for _, v := range variantInfos {
+		if v.variant == variant {
+			return v
+		}
+	}
+	return variantInfos[0]
+}
+
+var reGAID = regexp.MustCompile(`^G-[A-Z0-9]{6,14}$`)
+
+func (s *Server) gaID() string {
+	if reGAID.MatchString(s.cfg.GAID) {
+		return s.cfg.GAID
+	}
+	return ""
+}
+
+// injectGA adds the consent script to a public HTML page when a GA4 ID is configured. The script itself
+// loads Google's tag only after the visitor accepts, so nothing is sent to Google before consent.
+func (s *Server) injectGA(html string) string {
+	id := s.gaID()
+	if id == "" {
+		return html
+	}
+	tag := `<script src="/consent.js" data-ga="` + id + `" defer></script>`
+	if strings.Contains(html, "</body>") {
+		return strings.Replace(html, "</body>", tag+"</body>", 1)
+	}
+	return html + tag
+}
+
+func (s *Server) render(w http.ResponseWriter, p *page) {
+	p.Verify = s.verifyToken()
+	var buf bytes.Buffer
+	if err := pageTmpl.Execute(&buf, p); err != nil {
+		fmt.Println("template:", err)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write([]byte(s.injectGA(buf.String())))
+}
+
+// csp is strict by default. With analytics enabled it additionally allows Google's tag script and its beacons.
+func (s *Server) csp() string {
+	base := "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
+	if s.gaID() == "" {
+		return base + "script-src 'self'; connect-src 'self'; img-src 'self' data:"
+	}
+	return base + "script-src 'self' https://www.googletagmanager.com; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; " +
+		"connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com"
+}
+
+// hCell serves /code/{task}, /code/{task}/{sub} and the /prompts equivalents (and their .json twins).
+func (s *Server) hCell(vi variantInfo) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		task, sub := r.PathValue("task"), r.PathValue("sub")
+		asJSON := false
+		last := &task
+		if sub != "" {
+			last = &sub
+		}
+		if strings.HasSuffix(*last, ".json") {
+			*last = strings.TrimSuffix(*last, ".json")
+			asJSON = true
+		}
+		if !in(categoriesFor(vi.variant), task) || (sub != "" && !in(subtypesFor(vi.variant, task), sub)) {
+			http.NotFound(w, r)
+			return
+		}
+		v, e := s.doLeaderboard(lbQuery{Variant: vi.variant, Task: task, Subtype: sub, Period: "90d"})
+		if e != nil {
+			http.NotFound(w, r)
+			return
+		}
+		cacheable(w)
+		path := vi.base + "/" + task
+		if sub != "" {
+			path += "/" + sub
+		}
+		if asJSON {
+			writeJSON(w, 200, v)
+			return
+		}
+		m := v.(map[string]any)
+		models := m["models"].([]ModelRow)
+		smp := m["sample"].(map[string]any)
+		if len(models) == 0 { // no data yet: no page (nothing to show, nothing to index)
+			http.NotFound(w, r)
+			return
+		}
+		crumbs := []crumb{{"Ondorio", "/"}, {"Classification", "/taxonomy"}, {task, vi.base + "/" + task}}
+		title := "Best AI model for " + task + " work"
+		intro := categoryBlurb[task] + ". Results by model from real receipts."
+		kind := "category"
+		var groups []group
+		if sub != "" {
+			crumbs = append(crumbs, crumb{humanize(sub), path})
+			title = "Best AI model for " + task + ": " + humanize(sub)
+			intro = "How AI models and approaches perform on " + humanize(sub) + " (" + task + ") work, from real receipts."
+			kind = "cell"
+		}
+		if vi.variant == variantCode {
+			title += " (code mode)"
+		} else {
+			title += " (normal mode)"
+		}
+		hasData := true
+		p := &page{
+			Title: title + " | Ondorio", Desc: fmt.Sprintf("%s Based on %v reported receipts.", intro, smp["receipts"]),
+			Canon: s.cfg.Origin + path, JSON: path + ".json", H1: title, Intro: intro, Variant: vi.variant, Period: "90 days", Kind: kind,
+			Index: hasData, HasData: hasData, ShowTable: true, Receipts: smp["receipts"], MinN: s.cfg.MinN, Crumbs: crumbs, Groups: groups,
+			Models: models, Approaches: m["approaches"].([]TagRow), Pitfalls: m["pitfalls"].([]TagRow),
+		}
+		p.LD = ldJSON(map[string]any{"@context": "https://schema.org", "@graph": []any{breadcrumbLD(s.cfg.Origin, crumbs),
+			map[string]any{"@type": "WebPage", "name": title, "url": s.cfg.Origin + path, "description": intro}}})
+		s.render(w, p)
+	}
+}
+
+// hTaxonomyPage is the human-readable classification reference, generated from the same tables the API validates against.
+func (s *Server) hTaxonomyPage(w http.ResponseWriter, r *http.Request) {
+	cacheable(w)
+	var groups []group
+	for _, vi := range variantInfos {
+		anchor := strings.TrimPrefix(vi.base, "/")
+		for i, c := range categoriesFor(vi.variant) {
+			g := group{Title: modeLabel(vi.variant) + ": " + c, Desc: categoryBlurb[c]}
+			if i == 0 {
+				g.Anchor = anchor
+			}
+			for _, sub := range subtypesFor(vi.variant, c) {
+				g.Links = append(g.Links, link{Label: humanize(sub)})
+			}
+			groups = append(groups, g)
+		}
+	}
+	crumbs := []crumb{{"Ondorio", "/"}, {"Classification", "/taxonomy"}}
+	p := &page{
+		Title: "Classification: Every Task Type and Subtype | Ondorio", Canon: s.cfg.Origin + "/taxonomy",
+		Desc: "The full list of Ondorio task types, subtypes, scope buckets and context values for code mode and normal mode, as used by preflight and receipts.",
+		H1:   "How Ondorio classifies tasks", Index: true, Crumbs: crumbs, Groups: groups, JSON: "/v1/taxonomy",
+		Intro: "Every receipt and every preflight is described along these dimensions: task type, subtype, scope (size buckets), context (how well specified, how much the human steered) and stack. " +
+			"Preflight matches on as many as it has data for and falls back one dimension at a time. The same lists are served as JSON at /v1/taxonomy, and POST /v1/classify suggests a class from a sentence.",
+		LD: ldJSON(map[string]any{"@context": "https://schema.org", "@graph": []any{breadcrumbLD(s.cfg.Origin, crumbs),
+			map[string]any{"@type": "WebPage", "name": "How Ondorio classifies tasks", "url": s.cfg.Origin + "/taxonomy"}}}),
+	}
+	s.render(w, p)
+}
+
+func (s *Server) hSitemap(w http.ResponseWriter, r *http.Request) {
+	type u struct {
+		Loc     string `xml:"loc"`
+		LastMod string `xml:"lastmod,omitempty"`
+	}
+	lm := ""
+	if t := s.st.lastReceipt(); t > 0 {
+		lm = time.Unix(t, 0).UTC().Format("2006-01-02")
+	}
+	o := s.cfg.Origin
+	urls := []u{{o + "/", lm}}
+	for _, p := range []string{"/start", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/llms.txt", "/llms-full.txt", "/design.md"} {
+		urls = append(urls, u{o + p, ""})
+	}
+	tasks, subs := s.st.categories(s.cfg.MinN)
+	for _, c := range tasks {
+		urls = append(urls, u{o + infoFor(c.Variant).base + "/" + c.Task, lm})
+	}
+	for _, c := range subs {
+		urls = append(urls, u{o + infoFor(c.Variant).base + "/" + c.Task + "/" + c.Subtype, lm})
+	}
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	cacheable(w)
+	fmt.Fprint(w, xml.Header)
+	b, _ := xml.MarshalIndent(struct {
+		XMLName xml.Name `xml:"urlset"`
+		Xmlns   string   `xml:"xmlns,attr"`
+		URL     []u      `xml:"url"`
+	}{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9", URL: urls}, "", " ")
+	w.Write(b)
+}
+
+// hPage serves an embedded static page, injecting the Search Console verification tag when configured.
+func (s *Server) hPage(site fs.FS, file string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := fs.ReadFile(site, file)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		tag := ""
+		if t := s.verifyToken(); t != "" {
+			tag = `<meta name="google-site-verification" content="` + template.HTMLEscapeString(t) + `">`
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.Write([]byte(s.injectGA(strings.Replace(string(b), "<!--VERIFY-->", tag, 1))))
+	}
+}
+
+func (s *Server) hIndex(site fs.FS) http.HandlerFunc { return s.hPage(site, "index.html") }
+
+func (s *Server) routes(site fs.FS) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("POST /v1/devices", s.limit(s.newDv, s.hDevices))
+	mux.HandleFunc("POST /v1/receipts", s.limit(s.write, s.hReceipts))
+	mux.HandleFunc("POST /v1/outcomes", s.limit(s.write, s.hOutcomes))
+	mux.HandleFunc("GET /v1/preflight", s.limit(s.read, s.hPreflight))
+	mux.HandleFunc("GET /v1/leaderboard", s.limit(s.read, s.hLeaderboard))
+	mux.HandleFunc("GET /v1/taxonomy", s.limit(s.read, s.hTaxonomy))
+	mux.HandleFunc("GET /.well-known/ondorio-keys.json", s.hKeys)
+	mux.HandleFunc("GET /.well-known/agent-card.json", hAgentCard)
+	mux.HandleFunc("GET /.well-known/agent.json", hAgentCard)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		http.Redirect(w, r, "/favicon.svg", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("POST /v1/classify", s.limit(s.read, s.hClassify))
+	mux.HandleFunc("GET /v1/stats", s.limit(s.read, s.hStats))
+	mux.HandleFunc("POST /mcp", s.hMCP)
+	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "POST")
+		writeJSON(w, 405, map[string]any{"error": "POST JSON-RPC to this endpoint (MCP streamable HTTP)"})
+	})
+	// Result pages exist only for cells that have enough data; everything else is a 404.
+	for _, vi := range variantInfos {
+		base := vi.base
+		toTax := "/taxonomy#" + strings.TrimPrefix(base, "/")
+		mux.HandleFunc("GET "+base, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, toTax, http.StatusMovedPermanently) })
+		mux.HandleFunc("GET "+base+"/{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, toTax, http.StatusMovedPermanently) })
+		mux.HandleFunc("GET "+base+"/{task}", s.limit(s.pages, s.hCell(vi)))
+		mux.HandleFunc("GET "+base+"/{task}/{sub}", s.limit(s.pages, s.hCell(vi)))
+	}
+	mux.HandleFunc("GET /leaderboard", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/taxonomy#code", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /leaderboard/{task}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/code/"+r.PathValue("task"), http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /leaderboard/{task}/{stack}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/code/"+r.PathValue("task"), http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /taxonomy", s.limit(s.pages, s.hTaxonomyPage))
+	mux.HandleFunc("GET /sitemap.xml", s.hSitemap)
+	if reGSCFile.MatchString(s.cfg.GSCFile) { // Search Console "HTML file" verification
+		name := s.cfg.GSCFile
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, "google-site-verification: "+name)
+		})
+	}
+	s.adminRoutes(mux)
+	mux.HandleFunc("GET /{$}", s.hIndex(site))
+	mux.HandleFunc("GET /code-mode", s.limit(s.pages, s.hPage(site, "code-mode.html")))
+	mux.HandleFunc("GET /normal-mode", s.limit(s.pages, s.hPage(site, "normal-mode.html")))
+	for _, p := range []string{"privacy", "docs", "agents", "trust", "start", "try"} {
+		mux.HandleFunc("GET /"+p, s.limit(s.pages, s.hPage(site, p+".html")))
+	}
+	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/start.html", "/try.html", "/index.html"} { // one canonical URL per page
+		to := strings.TrimSuffix(old, ".html")
+		if old == "/index.html" {
+			to = "/"
+		}
+		mux.HandleFunc("GET "+old, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to, http.StatusMovedPermanently) })
+	}
+	mux.HandleFunc("GET /prompts", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/taxonomy#normal", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /prompts/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/normal/"+r.PathValue("rest"), http.StatusMovedPermanently)
+	})
+	files := http.FileServerFS(site)
+	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		files.ServeHTTP(w, r)
+	}))
+	return s.rec.middleware(s, s.wrap(mux))
+}
+
+func (s *Server) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", s.csp())
+		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp" {
+			h.Set("Access-Control-Allow-Origin", "*")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hAgentCard serves an A2A-style agent card for crawlers that probe for one. Ondorio does not implement A2A task messaging;
+// the card says so and points at the interfaces that exist (remote MCP, REST, OpenAPI).
+func hAgentCard(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	skill := func(id, name, desc string, tags ...string) map[string]any {
+		return map[string]any{"id": id, "name": name, "description": desc, "tags": tags}
+	}
+	writeJSON(w, 200, map[string]any{
+		"name":               "Ondorio",
+		"description":        "Outcome data for AI agents: ask what worked before a task (preflight), record what was done (receipt), report results later (outcome). Ondorio does not implement A2A task messaging: use the MCP endpoint (POST /mcp, JSON-RPC) or the REST API described by the OpenAPI document.",
+		"url":                "https://ondorio.com/mcp",
+		"version":            "0.3.3",
+		"documentationUrl":   "https://ondorio.com/agents",
+		"provider":           map[string]string{"organization": "Ondorio", "url": "https://ondorio.com"},
+		"capabilities":       map[string]bool{"streaming": false, "pushNotifications": false},
+		"defaultInputModes":  []string{"application/json"},
+		"defaultOutputModes": []string{"application/json"},
+		"additionalInterfaces": []map[string]string{
+			{"transport": "MCP", "url": "https://ondorio.com/mcp"},
+			{"transport": "HTTP+JSON", "url": "https://ondorio.com/openapi.json"},
+		},
+		"skills": []map[string]any{
+			skill("preflight", "Preflight", "What worked for this kind of task, by model, with sample sizes and freshness.", "outcomes", "models", "preflight"),
+			skill("receipt", "Receipt", "Record an anonymous task card (task type, model, tokens, self-assessed outcome).", "telemetry", "receipt"),
+			skill("outcome", "Outcome", "Report the later, verified result of a receipt (committed, reverted, CI).", "outcomes", "verification"),
+			skill("classify", "Classify", "Suggest mode, task type and scope for a one-sentence task description.", "classification"),
+		},
+	})
+}
