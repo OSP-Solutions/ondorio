@@ -71,12 +71,23 @@ test("cards contain only enums, numbers and a hash", () => {
   assert.equal(buildCard({ ...s, variant: "normal" }, "salt"), null);
 });
 
-function mockServer() {
-  const seen = { receipts: [], outcomes: [], devices: 0 };
+function mockServer(opts = {}) {
+  const seen = { receipts: [], outcomes: [], devices: 0, batches: 0, deferOnce: !!opts.deferOnce };
   const srv = http.createServer((req, res) => {
     let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
       const send = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
       if (req.url === "/v1/devices") { seen.devices++; return send(201, { device_key: "odk_test", device_id: "d1" }); }
+      if (req.url === "/v1/receipts/batch") {
+        if (opts.noBatch) return send(404, {});
+        seen.batches++;
+        const items = JSON.parse(b).items;
+        const results = items.map((it, i) => {
+          if (seen.deferOnce && i === items.length - 1) { seen.deferOnce = false; return { status: "deferred", retry_after_s: 1 }; }
+          seen.receipts.push(it.card); if (it.outcome) seen.outcomes.push(it.outcome);
+          return { status: "stored", receipt_id: "rc_" + seen.receipts.length, outcome: it.outcome ? "ok" : undefined };
+        });
+        return send(200, { results });
+      }
       if (req.url === "/v1/receipts") { const j = JSON.parse(b); seen.receipts.push(j); return send(201, { receipt_id: "rc_" + seen.receipts.length }); }
       if (req.url === "/v1/outcomes") { seen.outcomes.push(JSON.parse(b)); return send(200, { ok: true }); }
       send(404, {});
@@ -120,4 +131,19 @@ test("declining at the prompt sends nothing and registers no device", async () =
     assert.equal(seen.receipts.length, 0);
     assert.equal(seen.devices, 0);
   } finally { srv.close(); }
+});
+
+test("batch path: one request carries all cards; a deferral is retried; old servers fall back to single posts", async () => {
+  for (const opts of [{}, { deferOnce: true }, { noBatch: true }]) {
+    const home = fixture();
+    const { srv, seen, url } = await mockServer(opts);
+    try {
+      const r = await runCli(["import", "--contribute", "--all", "--yes", "--gap-ms=0"], { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: url });
+      assert.equal(r.code, 0, r.err);
+      assert.equal(seen.receipts.length, 2, JSON.stringify(opts) + r.err);
+      assert.equal(seen.outcomes.length, 1);
+      if (!opts.noBatch) assert.ok(seen.batches >= 1);
+      else assert.equal(seen.batches, 0);
+    } finally { srv.close(); }
+  }
 });

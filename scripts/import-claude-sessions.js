@@ -9,9 +9,9 @@
 //
 // Default is a DRY RUN: it writes a preview you can read (~/.config/ondorio/import-preview.jsonl) and sends nothing.
 //   node scripts/import-claude-sessions.js                       # dry run, all projects
-//   node scripts/import-claude-sessions.js --push                # send, paced to stay under the server's burst limit
+//   node scripts/import-claude-sessions.js --push                # send, paced under the server's import budget (300/hour)
 // Options: --base URL (default https://ondorio.com)  --classify-base URL (localhost only, default http://localhost:8080)
-//          --per-hour N (default 30)  --limit N  --since YYYY-MM-DD  --state FILE
+//          --per-hour N (default 300, the server's import budget per hour)  --limit N  --since YYYY-MM-DD  --state FILE
 "use strict";
 const fs = require("fs"), os = require("os"), path = require("path"), readline = require("readline");
 const { execFileSync } = require("child_process");
@@ -22,7 +22,7 @@ const flag = (n, d) => { const i = args.indexOf("--" + n); return i < 0 ? d : (a
 const PUSH = !!flag("push", false);
 const BASE = String(flag("base", "https://ondorio.com")).replace(/\/$/, "");
 const CLS = String(flag("classify-base", "http://localhost:8080")).replace(/\/$/, "");
-const PER_HOUR = Number(flag("per-hour", 30));
+const PER_HOUR = Number(flag("per-hour", 300));
 const LIMIT = Number(flag("limit", 0));
 const SINCE = flag("since", "") ? Date.parse(flag("since", "")) : 0;
 const CFG = path.join(os.homedir(), ".config", "ondorio");

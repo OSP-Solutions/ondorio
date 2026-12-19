@@ -369,16 +369,16 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 		}
 	}
 	fp := fingerprint(c)
-	reason := assess(c, s.st.countSince(dev, now.Add(-time.Hour).Unix()), s.st.dupCount(dev, fp, now.Add(-24*time.Hour).Unix()))
-	status := "ok"
-	if reason != "" {
-		status = "quarantined" // stored for review, excluded from every aggregate; the caller still sees a normal 201
-	}
 	ts, imported := now.Unix(), 0
 	if c.OccurredAt != "" { // the work happened earlier; limits and duplicate checks still use the time it was received
 		if t, err := time.Parse(time.RFC3339, c.OccurredAt); err == nil && now.Sub(t) > 6*time.Hour {
 			ts, imported = t.Unix(), 1
 		}
+	}
+	reason := assess(c, s.st.countSinceKind(dev, now.Add(-time.Hour).Unix(), imported), s.st.dupCount(dev, fp, now.Add(-24*time.Hour).Unix()), imported == 1)
+	status := "ok"
+	if reason != "" {
+		status = "quarantined" // stored for review, excluded from every aggregate; the caller still sees a normal 201
 	}
 	if err := s.st.insertReceipt(receiptRec{ID: id, DeviceID: dev, TS: ts, RCV: now.Unix(), Imported: imported, Card: c, Status: status, QReason: reason, FP: fp, TokSrc: tokSrc, DurSrc: durSrc}); err != nil {
 		return "", &apiErr{500, "could not store receipt"}

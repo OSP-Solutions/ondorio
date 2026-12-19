@@ -360,6 +360,14 @@ func (s *Store) countSince(dev string, since int64) int {
 	return n
 }
 
+// countSinceKind counts receipts received since the given time that are imported history (or not): live bursts and imports
+// are limited separately, so importing history does not use up a device's live budget.
+func (s *Store) countSinceKind(dev string, since int64, imported int) int {
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id=? AND imported=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, dev, imported, since).Scan(&n)
+	return n
+}
+
 func (s *Store) dupCount(dev, fp string, since int64) int {
 	var n int
 	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id=? AND fp=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, dev, fp, since).Scan(&n)

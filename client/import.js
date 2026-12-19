@@ -174,6 +174,7 @@ export function buildCard(s, salt) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CHUNK = 25;
 const isLocal = (api) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(api);
 const fmtEta = (n, gapMs) => { const m = Math.round((n * gapMs) / 60000); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
 
@@ -183,6 +184,16 @@ async function sendCard(deps, card, key, gapMs) {
     try { return await deps.http("POST", "/v1/receipts", card, key); }
     catch (e) {
       if (e.status === 429 && tries < 12) { console.error("Rate limited; waiting 10 minutes (Ctrl-C is safe: re-run to resume)."); await sleep(isLocal(deps.api) && gapMs < 1000 ? 100 : 600000); continue; }
+      if (!e.status && tries < 40) { console.error("Network error, retrying in 30s: " + (e.message || e)); await sleep(isLocal(deps.api) && gapMs < 1000 ? 100 : 30000); continue; }
+      throw e;
+    }
+  }
+}
+
+async function retryNet(deps, fn, gapMs) {
+  for (let tries = 0; ; tries++) {
+    try { return await fn(); }
+    catch (e) {
       if (!e.status && tries < 40) { console.error("Network error, retrying in 30s: " + (e.message || e)); await sleep(isLocal(deps.api) && gapMs < 1000 ? 100 : 30000); continue; }
       throw e;
     }
@@ -209,10 +220,10 @@ export async function run({ opt, rest, deps, out }) {
   const eligible = fresh.filter((s) => s.variant === "code");
   const notRepo = fresh.length - eligible.length, other = eligible.filter((s) => !s.task).length;
   const all = flag("all");
-  const MAX = 35; // the server flags bursts of 40+ receipts per hour
-  const perHour = Math.min(MAX, Math.max(1, Number(opt("per-hour")) || 30));
+  const MAX = 300; // without --all: one run up to the server's hourly import budget (300 per device)
+  const perHour = Math.min(300, Math.max(1, Number(opt("per-hour")) || 300)); // only used if the server has no batch endpoint
   const gapMs = isLocal(deps.api) && opt("gap-ms") !== undefined ? Number(opt("gap-ms")) : Math.ceil(3600 / perHour) * 1000;
-  const batch = all ? eligible : eligible.slice(0, MAX);
+  let batch = all ? eligible : eligible.slice(0, MAX);
   console.error(`\nContribution: ${eligible.length} sessions can be sent as anonymous cards.`);
   console.error(`  already sent earlier: ${sessions.length - fresh.length}`);
   console.error(`  not sent, outside a git repo (nothing to verify): ${notRepo}`);
@@ -220,24 +231,54 @@ export async function run({ opt, rest, deps, out }) {
   if (!batch.length) return 0;
   console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
   console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote, whether work landed.\nNever sent: prompts, file or project names, repo names, branch names, commit messages, code. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
-  if (all) console.error(`\n--all: ${batch.length} cards, one every ${Math.round(gapMs / 1000)}s (about ${fmtEta(batch.length, gapMs)}). Keep this terminal open; Ctrl-C is safe and re-running resumes where it stopped.`);
-  else if (eligible.length > MAX) console.error(`\nThis run sends the first ${MAX} (the server throttles bursts). Use --all to send everything slowly in one run, or re-run in an hour.`);
+  if (all && batch.length > MAX) console.error(`\n--all: ${batch.length} cards, sent in batches of ${CHUNK}. The server accepts ${MAX} imported cards per hour per device, so this will pause and resume by itself; Ctrl-C is safe and re-running resumes where it stopped.`);
+  else if (eligible.length > MAX) console.error(`\nThis run sends the first ${MAX} (the server's hourly import budget). Use --all to send everything (it waits for the budget), or re-run in an hour.`);
   if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
-  const device = await deps.device();
-  let sent = 0, failed = 0;
-  for (const s of batch) {
-    const card = buildCard(s, device.salt);
-    try {
-      const r = await sendCard(deps, card, device.key, gapMs);
-      state.sessions[s.sid] = { receipt_id: r.receipt_id };
-      if (s.git.commits) { try { await deps.http("POST", "/v1/outcomes", { receipt_id: r.receipt_id, source: "client", committed: true }, device.key); state.sessions[s.sid].outcome = 200; } catch { /* outcome can be retried by settle */ } }
-      sent++; writeState(state);
+  // an earlier import on this machine keeps its device and salt in the shared state file: reuse them so repeated runs look like one contributor
+  const device = state.device && state.salt ? { key: state.device, salt: state.salt } : await deps.device();
+  let sent = 0, failed = 0, useBatch = true;
+  for (let i = 0; i < batch.length;) {
+    const chunk = batch.slice(i, i + CHUNK);
+    if (useBatch) {
+      const items = chunk.map((s) => { const it = { card: buildCard(s, device.salt) }; if (s.git.commits) it.outcome = { source: "client", committed: true }; return it; });
+      let r;
+      try { r = await retryNet(deps, () => deps.http("POST", "/v1/receipts/batch", { items }, device.key), gapMs); }
+      catch (e) {
+        if (e.status === 404 || e.status === 405) { useBatch = false; console.error("This server has no batch endpoint: sending one session at a time."); continue; }
+        console.error("batch failed:", e.message); failed += chunk.length; break;
+      }
+      let wait = 0, done = 0;
+      r.results.forEach((x, k) => {
+        const s = chunk[k];
+        if (x.status === "stored") { state.sessions[s.sid] = { receipt_id: x.receipt_id, outcome: x.outcome }; sent++; done++; }
+        else if (x.status === "rejected") { state.sessions[s.sid] = { error: x.error }; failed++; done++; console.error("rejected:", x.error); }
+        else wait = Math.max(wait, x.retry_after_s || 3600); // deferred: not stored, retry later
+      });
+      writeState(state);
+      const left = chunk.length - done;
       if (all) console.error(`sent ${sent}/${batch.length}`);
-    } catch (e) {
-      console.error("rejected:", e.message); failed++; state.sessions[s.sid] = { error: e.status || 1 }; writeState(state);
+      if (left) {
+        if (!all) { console.error(`The server's hourly import budget is used up; ${left} cards were not sent. Re-run later (sent ones are skipped).`); break; }
+        console.error(`Hourly import budget used; waiting ${Math.ceil(Math.min(wait, 3600) / 60)} min, then continuing (Ctrl-C is safe; re-run resumes).`);
+        await sleep(isLocal(deps.api) && gapMs < 1000 ? 100 : Math.min(wait, 3600) * 1000);
+        batch = batch.filter((s) => !state.sessions[s.sid]); i = 0; // the deferred ones are retried
+        continue;
+      }
+      i += chunk.length;
+      continue;
     }
-    if (all && gapMs > 0 && s !== batch[batch.length - 1]) await sleep(gapMs);
-    else if (!all && gapMs > 0 && s !== batch[batch.length - 1]) await sleep(Math.min(gapMs, 2000)); // gentle even in a single batch
+    // fallback: one request per session
+    for (const s of chunk) {
+      const card = buildCard(s, device.salt);
+      try {
+        const r = await sendCard(deps, card, device.key, gapMs);
+        state.sessions[s.sid] = { receipt_id: r.receipt_id };
+        if (s.git.commits) { try { await deps.http("POST", "/v1/outcomes", { receipt_id: r.receipt_id, source: "client", committed: true }, device.key); state.sessions[s.sid].outcome = 200; } catch { /* settle can retry */ } }
+        sent++; writeState(state);
+      } catch (e) { console.error("rejected:", e.message); failed++; state.sessions[s.sid] = { error: e.status || 1 }; writeState(state); }
+      if (gapMs > 0) await sleep(gapMs);
+    }
+    i += chunk.length;
   }
   out(JSON.stringify({ contributed: sent, failed }));
   return 0;

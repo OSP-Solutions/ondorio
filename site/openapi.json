@@ -747,6 +747,60 @@
         },
         "operationId": "classifyTask"
       }
+    },
+    "/v1/receipts/batch": {
+      "post": {
+        "summary": "Upload imported history in bulk",
+        "description": "Up to 50 items per call, each a task card whose occurred_at is more than 6 hours ago (past work), with an optional client outcome. Same validation as POST /v1/receipts. Counts toward the daily cap (500/device) and an hourly import budget (300/device); cards that do not fit are returned as `deferred` (not stored) to retry later. Imported cards carry no weight until git evidence confirms the work.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "card"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "card": {
+                          "type": "object",
+                          "description": "A task card, as for POST /v1/receipts, with occurred_at set."
+                        },
+                        "outcome": {
+                          "type": "object",
+                          "description": "Optional outcome for this card (receipt_id is filled in by the server), e.g. {\"source\":\"client\",\"committed\":true}."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per item, in order: stored (receipt_id, optional outcome), rejected (error) or deferred (retry_after_s)."
+          }
+        }
+      }
     }
   }
 }

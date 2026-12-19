@@ -31,7 +31,7 @@ Listed in the official MCP Registry as `com.ondorio/ondorio`. No install? Ondori
 | `ondorio preflight <task_type> [stack] [size]` | Ask what has worked on similar work |
 | `ondorio status` | Pending receipts |
 | `ondorio settle` | Check git/CI for pending receipts and report outcomes |
-| `ondorio import` | Local report on your past Claude Code sessions (models, task types, how often work landed). Sends nothing. `--exclude=<text>` skips projects, `--since=YYYY-MM-DD`, `--json`; `--contribute` previews anonymous cards and asks before sending; `--all` sends everything slowly in one resumable run (about 2 min per session). Code sessions without a keyword match are sent as task type `other`; sessions outside a git repo are never sent |
+| `ondorio import` | Local report on your past Claude Code sessions (models, task types, how often work landed). Sends nothing. `--exclude=<text>` skips projects, `--since=YYYY-MM-DD`, `--json`; `--contribute` previews anonymous cards and asks before sending; `--all` sends everything in one resumable run in batches of 25, so a few hundred sessions take seconds. Code sessions without a keyword match are sent as task type `other`; sessions outside a git repo are never sent |
 | `ondorio mcp` | Run as a stdio MCP server |
 
 ## Two modes

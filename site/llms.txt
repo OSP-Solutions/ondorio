@@ -53,6 +53,7 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Design and threat model](https://ondorio.com/design.md)
 - [Full text of these docs](https://ondorio.com/llms-full.txt)
 - [MCP server card](https://ondorio.com/.well-known/mcp.json)
+- Bulk upload of past work: POST /v1/receipts/batch {"items":[{"card":{...,"occurred_at":"<RFC3339, >6h ago>"},"outcome":{"source":"client","committed":true}}]} (max 50 per call; 500/day and 300/hour per device; excess items come back `deferred`).
 - Claude Code users: `npx ondorio import` prints a local report of your past sessions by model and task type (nothing sent); `--contribute` previews and asks before sending anonymous cards.
 - [Source code (MIT)](https://github.com/OSP-Solutions/ondorio)
 - [npm package](https://www.npmjs.com/package/ondorio)

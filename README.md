@@ -25,7 +25,7 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 - Search Console: set `ONDORIO_GSC_TOKEN` in the server `.env`, recreate the container, verify, then submit `https://ondorio.com/sitemap.xml`.
 
 ## Importing past Claude Code sessions
-`scripts/import-claude-sessions.js` turns local session logs into anonymous task cards (dry run by default, `--push` to send, paced under the server's burst limit). Prompts are classified by a local Ondorio server and never leave the machine; git evidence (your commits during the session) provides scope and a committed outcome. See the header of the script.
+`scripts/import-claude-sessions.js` turns local session logs into anonymous task cards (dry run by default, `--push` to send, paced under the server's import budget of 300 receipts per hour; live receipts keep the stricter 40 per hour limit). Prompts are classified by a local Ondorio server and never leave the machine; git evidence (your commits during the session) provides scope and a committed outcome. See the header of the script.
 
 ## Deploy (single host with Docker)
 See [DEPLOY.md](DEPLOY.md).

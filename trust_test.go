@@ -226,14 +226,34 @@ func TestImportedHistory(t *testing.T) {
 	if imported != 1 || time.Since(time.Unix(gotTS, 0)) < 89*24*time.Hour || time.Since(time.Unix(rcv, 0)) > time.Minute {
 		t.Fatalf("ts/rcv/imported wrong: %d %d %d", gotTS, rcv, imported)
 	}
-	// backdating must not bypass the burst limit: the limit counts when receipts arrive
-	for i := 0; i < burstPerHour+2; i++ {
+	// imported history has its own, higher hourly budget, so a bulk import is not quarantined as a burst...
+	for i := 0; i < burstPerHour+10; i++ {
 		call(t, "POST", ts.URL+"/v1/receipts", key, strings.Replace(body(`"occurred_at":"`+old+`",`), `"model-a"`, fmt.Sprintf(`"model-%d"`, i), 1))
 	}
-	var q int
-	s.st.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE status='quarantined' AND qreason='burst'`).Scan(&q)
-	if q == 0 {
-		t.Fatal("backdated receipts bypassed the burst limit")
+	var q, nImp int
+	s.st.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE imported=1`).Scan(&nImp)
+	if nImp < burstPerHour+10 {
+		t.Fatalf("expected the bulk import to be stored, got %d imported receipts", nImp)
+	}
+	s.st.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE status='quarantined'`).Scan(&q)
+	if q != 0 {
+		t.Fatalf("imported receipts within the import budget were quarantined: %d", q)
+	}
+	// ...and a live receipt right after the import is not counted against the import
+	if code, m := call(t, "POST", ts.URL+"/v1/receipts", key, strings.Replace(card, `"model-a"`, `"model-live"`, 1)); code != 201 {
+		t.Fatalf("live receipt after import rejected: %d %v", code, m)
+	}
+	s.st.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE status='quarantined'`).Scan(&q)
+	if q != 0 {
+		t.Fatalf("live receipt after an import was quarantined: %d", q)
+	}
+	// the budgets are bounded and separate
+	c := &Card{}
+	if assess(c, burstImported-1, 0, true) != "" || assess(c, burstImported, 0, true) != "burst" {
+		t.Fatal("import budget is not bounded at burstImported")
+	}
+	if assess(c, burstPerHour, 0, false) != "burst" || assess(c, burstPerHour, 0, true) != "" {
+		t.Fatal("live and imported budgets are not separate")
 	}
 }
 
@@ -251,5 +271,71 @@ func TestUnknownOutcomeCarriesNoWeight(t *testing.T) {
 	a = aggregate([]recRow{mk("d1", "success"), mk("d2", "unknown"), mk("d3", "unknown")}, 1, variantCode, rep)
 	if len(a.Models) != 1 || a.Models[0].Success != 1 || a.Models[0].NIndependent != 1 || a.Models[0].N != 3 {
 		t.Fatalf("unexpected aggregate: %+v", a.Models)
+	}
+}
+
+func TestBatchImport(t *testing.T) {
+	ts, s := testServer(t, 1)
+	defer ts.Close()
+	key := register(t, ts.URL)
+	old := time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	mk := func(model string, outcome bool) string {
+		c := strings.Replace(card, `"self_outcome"`, `"occurred_at":"`+old+`","self_outcome"`, 1)
+		c = strings.Replace(c, `"model-a"`, `"`+model+`"`, 1)
+		o := ""
+		if outcome {
+			o = `,"outcome":{"source":"client","committed":true}`
+		}
+		return `{"card":` + c + o + `}`
+	}
+	live := `{"card":` + card + `}`
+	body := `{"items":[` + mk("m1", true) + `,` + mk("m2", false) + `,` + live + `]}`
+	code, m := call(t, "POST", ts.URL+"/v1/receipts/batch", key, body)
+	if code != 200 {
+		t.Fatalf("batch: %d %v", code, m)
+	}
+	res := m["data"]
+	if res == nil {
+		res = m
+	}
+	rs, _ := res.(map[string]any)["results"].([]any)
+	if len(rs) != 3 {
+		t.Fatalf("want 3 results, got %v", m)
+	}
+	st := func(i int) string { return rs[i].(map[string]any)["status"].(string) }
+	if st(0) != "stored" || st(1) != "stored" || st(2) != "rejected" {
+		t.Fatalf("statuses wrong: %v", rs)
+	}
+	if rs[0].(map[string]any)["outcome"] != "ok" {
+		t.Fatalf("outcome not recorded: %v", rs[0])
+	}
+	var nImp, nOut int
+	s.st.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE imported=1`).Scan(&nImp)
+	s.st.db.QueryRow(`SELECT COUNT(*) FROM outcome`).Scan(&nOut)
+	if nImp != 2 || nOut != 1 {
+		t.Fatalf("stored imported=%d outcomes=%d", nImp, nOut)
+	}
+	// size and auth limits
+	if code, _ := call(t, "POST", ts.URL+"/v1/receipts/batch", key, `{"items":[]}`); code != 400 {
+		t.Fatalf("empty batch: %d", code)
+	}
+	if code, _ := call(t, "POST", ts.URL+"/v1/receipts/batch", "odk_bogus", body); code != 401 {
+		t.Fatalf("bad key: %d", code)
+	}
+	// once the hourly import budget is used, cards are deferred, not stored or quarantined
+	devID, _ := s.auth(key)
+	for i := 0; i < burstImported; i++ {
+		if err := s.st.insertReceipt(receiptRec{ID: fmt.Sprintf("rc_fill%d", i), DeviceID: devID, TS: time.Now().Add(-30 * 24 * time.Hour).Unix(), RCV: time.Now().Unix(), Imported: 1, Status: "ok", Card: &Card{Variant: "code", TaskType: "bugfix", Model: "m", Harness: "h"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, m = call(t, "POST", ts.URL+"/v1/receipts/batch", key, `{"items":[`+mk("m3", false)+`]}`)
+	res = m["data"]
+	if res == nil {
+		res = m
+	}
+	rs, _ = res.(map[string]any)["results"].([]any)
+	if code != 200 || len(rs) != 1 || rs[0].(map[string]any)["status"] != "deferred" {
+		t.Fatalf("expected deferral, got %d %v", code, m)
 	}
 }

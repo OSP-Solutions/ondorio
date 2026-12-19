@@ -329,6 +329,7 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /v1/devices", s.limit(s.newDv, s.hDevices))
 	mux.HandleFunc("POST /v1/receipts", s.limit(s.write, s.hReceipts))
+	mux.HandleFunc("POST /v1/receipts/batch", s.limit(s.write, s.hBatch))
 	mux.HandleFunc("POST /v1/outcomes", s.limit(s.write, s.hOutcomes))
 	mux.HandleFunc("GET /v1/preflight", s.limit(s.read, s.hPreflight))
 	mux.HandleFunc("GET /v1/leaderboard", s.limit(s.read, s.hLeaderboard))

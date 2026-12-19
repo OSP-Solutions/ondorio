@@ -15,7 +15,8 @@ import (
 // 201 response, so an attacker cannot probe the rules.
 
 const (
-	burstPerHour   = 40   // receipts from one device in an hour before the rest are quarantined
+	burstPerHour   = 40   // live receipts from one device in an hour before the rest are quarantined
+	burstImported  = 300  // backdated (imported history) receipts per device per hour; the 500/day cap still applies, and they carry no weight without git evidence
 	dupLimit       = 2    // identical cards from one device in 24h before further copies are quarantined
 	contribCap     = 3.0  // max weight a single repo/device can add to one model's tally
 	repNewDevice   = 0.3  // weight of a device on day 0
@@ -37,9 +38,14 @@ func fingerprint(c *Card) string {
 }
 
 // assess returns a non-empty reason when the receipt should be quarantined.
-func assess(c *Card, lastHour, dups int) string {
+// lastHour counts receipts of the same kind (live or imported) received in the past hour.
+func assess(c *Card, lastHour, dups int, imported bool) string {
+	limit := burstPerHour
+	if imported {
+		limit = burstImported
+	}
 	switch {
-	case lastHour >= burstPerHour:
+	case lastHour >= limit:
 		return "burst"
 	case dups >= dupLimit:
 		return "duplicate"
