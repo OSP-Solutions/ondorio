@@ -13,3 +13,4 @@ private-key.hex
 .claude/
 docs/askcelesta-prompt.md
 DEPLOY.local.md
+.deploy.env

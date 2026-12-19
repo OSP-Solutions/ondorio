@@ -11,7 +11,7 @@ POST /v1/classify {"text":"<one sentence, no code or secrets>","files_changed":7
 `spec` (clear|partial|vague: how well the task was specified), `autonomy` (one-shot|guided|interactive: how much the human steered). Normal mode also: `grounding` (none|provided|search) and `audience` (self|team|customers|public|expert). Send them in receipt `scope` and as preflight query parameters; preflight drops them first when data is thin.
 
 ## Variants and how work is classified
-Always pass `variant`. Allowed values and tags: GET /v1/taxonomy (or tool ondorio_taxonomy).
+Pass `variant` (optional for task types that exist in only one mode: bugfix, refactor and the other code types are inferred as `code`). Allowed values and tags: GET /v1/taxonomy (or tool ondorio_taxonomy).
 - `code`: `task_type` (bugfix|feature|refactor|test|migration|docs|infra|review|other), `subtype` (the kind of change within the task, e.g. refactor -> extract-or-split, rename-or-move, dedupe, restructure-layers), `scope` {`files` bucket, `loc` bucket, `layers`, `had_tests`, `greenfield`}, `stack` tokens.
 - `normal` (default for v2 cards): `task_type` is the domain (writing|research|analysis|data|planning|support|education|marketing|design|translation|operations|career|personal|legal-finance|other), `subtype` the kind of task (e.g. writing -> summarize, rewrite-edit), `scope` {`input` size bucket, `output` kind}, optional `stack` tokens for tools used.
 `size` (S/M/L/XL) is optional when `scope` is given. The more you send, the more precise the preflight match; the response reports `match.level` so you know how specific it was.

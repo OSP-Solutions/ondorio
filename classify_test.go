@@ -164,3 +164,49 @@ func TestAnalyticsOnlyWhenConfigured(t *testing.T) {
 		t.Error("API responses must not be modified")
 	}
 }
+
+// A topic word must not outvote an explicit fix/bug verb: "fix the login bug" is a bugfix, not a new auth feature.
+func TestFixVerbBeatsTopicWord(t *testing.T) {
+	s := &Server{}
+	for text, want := range map[string]string{
+		"fix the login bug in my react app":       "bugfix",
+		"fix a bug in my React app":               "bugfix",
+		"the login page crashes with a TypeError": "bugfix",
+		"add login with google to the app":        "feature",
+		"add dark mode to the settings page":      "feature",
+		"refactor the payments module":            "refactor",
+	} {
+		v, e := s.doClassify(classifyReq{Text: text})
+		if e != nil {
+			t.Fatal(e)
+		}
+		got := ""
+		if m, ok := v.(map[string]any); ok {
+			got, _ = m["task_type"].(string)
+		}
+		if got != want {
+			t.Errorf("%q classified as %q, want %q (%v)", text, got, want, v)
+		}
+	}
+}
+
+// A first receipt with a code task type and no variant must work (it was rejected with a message about normal-mode types),
+// and an explicit wrong variant must say what to send instead.
+func TestReceiptWithoutVariantInfersCode(t *testing.T) {
+	ts, _ := testServer(t, 3)
+	defer ts.Close()
+	key := register(t, ts.URL)
+	code, m := call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"gpt-5","harness":"cursor","self_outcome":"success"}`)
+	if code != 201 {
+		t.Fatalf("code task type without variant: %d %v", code, m)
+	}
+	code, m = call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"writing","model":"gpt-5","harness":"chatgpt","self_outcome":"success"}`)
+	if code != 201 {
+		t.Fatalf("normal task type without variant: %d %v", code, m)
+	}
+	code, m = call(t, "POST", ts.URL+"/v1/receipts", key, `{"variant":"normal","task_type":"bugfix","model":"gpt-5","harness":"cursor","self_outcome":"success"}`)
+	msg, _ := m["error"].(string)
+	if code != 400 || !strings.Contains(msg, `"variant":"code"`) {
+		t.Fatalf("explicit wrong variant should say what to send: %d %q", code, msg)
+	}
+}

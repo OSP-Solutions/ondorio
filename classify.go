@@ -167,6 +167,9 @@ func init() {
 		if sub == "-" {
 			w = 0.5 // generic category words count for less than a specific kind of work
 		}
+		if task == "bugfix" && sub == "-" {
+			w = 1.5 // "fix", "bug", "broken", "error" state the intent; a topic word ("login", "api") must not outvote them
+		}
 		lexicon = append(lexicon, lexEntry{variant: f[0], task: task, sub: sub, words: strings.Split(words, "|"), w: w})
 	}
 }

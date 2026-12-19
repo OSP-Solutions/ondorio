@@ -175,14 +175,17 @@ func validateCard(c *Card) *apiErr {
 	c.Variant = normVariant(c.Variant)
 	if c.Variant == "" {
 		c.Variant = variantGeneral // the default variant is for prompts and non-code tasks
-		if c.V == 1 {
-			c.Variant = variantCode // v1 predates variants and was code-only
+		if c.V == 1 || (!in(categoriesFor(variantGeneral), c.TaskType) && in(categoriesFor(variantCode), c.TaskType)) {
+			c.Variant = variantCode // v1 predates variants and was code-only; "bugfix", "refactor" etc. only exist in code mode, so no variant is needed
 		}
 	}
 	if !in(variants, c.Variant) {
 		return bad("variant must be one of %v", variants)
 	}
 	if !in(categoriesFor(c.Variant), c.TaskType) {
+		if other := map[string]string{variantCode: variantGeneral, variantGeneral: variantCode}[c.Variant]; in(categoriesFor(other), c.TaskType) {
+			return bad("task_type %q belongs to variant %s, not %s: send \"variant\":%q (task_type for %s is one of %v)", c.TaskType, other, c.Variant, other, c.Variant, categoriesFor(c.Variant))
+		}
 		return bad("task_type must be one of %v for variant %s", categoriesFor(c.Variant), c.Variant)
 	}
 	if c.Subtype != "" && !in(subtypesFor(c.Variant, c.TaskType), c.Subtype) {
@@ -193,11 +196,8 @@ func validateCard(c *Card) *apiErr {
 	}
 	if c.Size == "" {
 		c.Size = deriveSize(c.Variant, &c.Scope)
-		if c.Size == "" && c.Variant == variantGeneral {
-			c.Size = "M" // normal mode: size is optional; unknown means medium
-		}
 		if c.Size == "" {
-			return bad("code mode needs size (S|M|L|XL) or scope (files and loc)")
+			c.Size = "M" // size is optional in both modes (a receipt with only the four required fields is accepted); unknown means medium
 		}
 	}
 	if !in(sizes, c.Size) {

@@ -22,7 +22,7 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 - Receipts: only `task_type`, `model`, `harness`, `self_outcome` are required. Optional extras include tokens, duration (measured when possible), `derived_from` (`own|ondorio|docs|other`; receipts that followed Ondorio's own advice do not count as independent), `occurred_at` (RFC 3339, up to 400 days back, for importing past work) and `self_outcome: unknown` (carries no weight).
 - Answers: every model row has `as_of` and `median_age_days`. Trust layer: quarantine, reputation weighting, per-contributor cap, Ed25519-signed responses (see `/trust`).
 - `POST /v1/classify` (MCP `ondorio_classify`, CLI `ondorio classify "..."`) suggests mode, task type, subtype, scope and context from a sentence; nothing is stored.
-- MCP: remote at `https://ondorio.com/mcp` (every argument documented, tools carry read-only/idempotent annotations) and stdio via `npx ondorio mcp`. Listed in the official MCP Registry as `com.ondorio/ondorio` (`registry/server.json`, see `docs/mcp-registry.md`).
+- MCP: remote at `https://ondorio.com/mcp` (every argument documented, tools carry read-only/idempotent annotations) and stdio via `npx ondorio mcp`. Listed in the official MCP Registry as `com.ondorio/ondorio` (`registry/server.json`, see `docs/release.md`).
 - `/admin` (token-guarded; unset `ONDORIO_ADMIN_TOKEN` = 404): **Overview** (funnel, channels, readiness, code vs normal), **Traffic** (errors, rejects, latency, agents, CSV export) and **Product data** (classes, models, data quality, outcomes, quarantine). Add `?ref=<tag>` to any link you share to see where visitors come from; referring sites appear as `via:host`. No raw IPs or query strings are stored.
 - Search Console: set `ONDORIO_GSC_TOKEN` in the server `.env`, recreate the container, verify, then submit `https://ondorio.com/sitemap.xml`.
 
@@ -32,8 +32,8 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 ## Public pages
 `/connect` (setup per client), `/state` (live counts and which task types have results; never per-model figures below the minimum), `/start`, `/try`, `/code-mode`, `/normal-mode`, `/docs`, `/agents`, `/trust`, `/taxonomy`.
 
-## Deploy (single host with Docker)
-See [DEPLOY.md](DEPLOY.md).
+## Release and deploy
+One script: `scripts/ship.sh test | bump X.Y.Z | deploy | publish | check` (needs `.deploy.env`, gitignored: `HOST=` and `KEY=`). Server-only changes need just `deploy`; client changes also need `bump`, then `publish` (npm and registry, by hand). Details: [docs/release.md](docs/release.md), host layout: [DEPLOY.md](DEPLOY.md).
 
 ## Site pages
 `python3 scripts/gen_pages.py` regenerates the marketing and docs pages in `site/` (they are embedded in the server binary, so rebuild the image after changing them).
@@ -42,3 +42,9 @@ See [DEPLOY.md](DEPLOY.md).
 ```bash
 docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 ```
+
+## Docs
+`docs/release.md` (shipping), `docs/integrations.md` (client matrix and directory copy), `docs/launch.md` (one-off launch posts), `docs/testing.md` (try it against a sandbox).
+
+## Known gaps
+No ChatGPT or Claude.ai export importer (formats undocumented; needs a sample file). Imported coding sessions carry only a commit signal, so they weigh as self-reports. Independence counts repos as well as devices. Classifier is keyword-based and English-first. Details of past decisions are in git history.
