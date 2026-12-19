@@ -38,6 +38,7 @@ Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondor
 
 ## Public pages
 - https://ondorio.com/connect (copy-paste setup for Claude, ChatGPT, Claude Code, VS Code, Cursor, Codex and other MCP clients; one URL, no sign-in)
+- https://ondorio.com/state (live counts: receipts, independent contributors, which task types have results; no per-model figures below the minimum)
 - https://ondorio.com/start (choose your path) and https://ondorio.com/try (browser form for people using ChatGPT, Claude or Gemini: describe a task, see what worked, record how it went)
 - https://ondorio.com/code-mode and https://ondorio.com/normal-mode: what each mode is and how it classifies work
 - https://ondorio.com/docs: install, commands, configuration, self-hosting

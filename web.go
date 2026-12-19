@@ -283,7 +283,7 @@ func (s *Server) hSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	o := s.cfg.Origin
 	urls := []u{{o + "/", lm}}
-	for _, p := range []string{"/start", "/connect", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/llms.txt", "/llms-full.txt", "/design.md"} {
+	for _, p := range []string{"/start", "/connect", "/state", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/llms.txt", "/llms-full.txt", "/design.md"} {
 		urls = append(urls, u{o + p, ""})
 	}
 	tasks, subs := s.st.categories(s.cfg.MinN)
@@ -368,6 +368,7 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	})
 	mux.HandleFunc("GET /taxonomy", s.limit(s.pages, s.hTaxonomyPage))
 	mux.HandleFunc("GET /sitemap.xml", s.hSitemap)
+	mux.HandleFunc("GET /state", s.limit(s.pages, s.hStatePage))
 	if reGSCFile.MatchString(s.cfg.GSCFile) { // Search Console "HTML file" verification
 		name := s.cfg.GSCFile
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {

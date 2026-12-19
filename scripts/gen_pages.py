@@ -47,7 +47,7 @@ button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-rad
 
 NAV = [("/start", "Start"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
 FOOT = [("/", "Home"), ("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
-        ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
+        ("/state", "State of the data"), ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
 
 
 def header(cur=""):
