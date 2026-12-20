@@ -115,3 +115,73 @@ func TestMCPReceiptWithoutKeyAutoRegisters(t *testing.T) {
 		t.Fatalf("auto-register ignored the per-IP device limit: %d", made)
 	}
 }
+
+func TestMCPTolerantInputAndClearErrors(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	call1 := func(tool, args string) map[string]any {
+		_, m := post(t, ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
+		res := m["result"].(map[string]any)
+		var out map[string]any
+		json.Unmarshal([]byte(res["content"].([]any)[0].(map[string]any)["text"].(string)), &out)
+		out["_isError"] = res["isError"]
+		return out
+	}
+	// extra fields, capitals and spaces: still recorded, and the caller is told what was dropped
+	r := call1("ondorio_receipt", `{"task_type":"Bugfix","model":"Claude Sonnet 5.5","harness":"Claude Code","self_outcome":"Success","project":"x","notes":"y"}`)
+	if r["_isError"] == true || r["receipt_id"] == nil {
+		t.Fatalf("tolerant receipt failed: %v", r)
+	}
+	ig, _ := r["ignored_fields"].([]any)
+	if len(ig) != 2 {
+		t.Fatalf("ignored_fields: %v", r["ignored_fields"])
+	}
+	var model string
+	s.st.db.QueryRow(`SELECT model FROM receipt LIMIT 1`).Scan(&model)
+	if model != "claude-sonnet-5.5" {
+		t.Fatalf("model not normalised: %q", model)
+	}
+	if p := call1("ondorio_preflight", `{"task_type":"Bugfix","colour":"red"}`); p["_isError"] == true || p["ignored_fields"] == nil {
+		t.Fatalf("tolerant preflight: %v", p)
+	}
+	// wrong type: names the field
+	if e := call1("ondorio_receipt", `{"task_type":"bugfix","model":"m1","harness":"h1","self_outcome":"success","duration_s":"fast"}`); e["_isError"] != true || !strings.Contains(e["error"].(string), `"duration_s"`) {
+		t.Fatalf("type error should name the field: %v", e)
+	}
+	// bad model: says what is accepted
+	if e := call1("ondorio_receipt", `{"task_type":"bugfix","model":"!!","harness":"h1","self_outcome":"success"}`); !strings.Contains(e["error"].(string), "use the model id") {
+		t.Fatalf("model error: %v", e)
+	}
+	// REST stays strict but explains
+	if code, b := call(t, "POST", ts.URL+"/v1/outcomes", "", `{"receipt_id":"x","bogus":1}`); code == 200 {
+		t.Fatalf("REST should stay strict: %s", b)
+	}
+	if e := strictJSON([]byte(`{"nope":1}`), &struct {
+		A int `json:"a"`
+	}{}); e == nil || !strings.Contains(e.Msg, `unknown field "nope"`) || !strings.Contains(e.Msg, "accepts: a") {
+		t.Fatalf("unknown field message: %v", e)
+	}
+}
+
+func TestMCPRejectReasonsMergeIntoSameCounters(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	rpc := func(args string) {
+		post(t, ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ondorio_receipt","arguments":`+args+`}}`)
+	}
+	rpc(`{"task_type":"nonsense","model":"m1","harness":"h1","self_outcome":"success"}`)
+	rpc(`{"task_type":"nonsense","model":"m1","harness":"h1","self_outcome":"success"}`)
+	rpc(`{"task_type":"bugfix","model":"m1","harness":"h1","self_outcome":"success","duration_s":"x"}`)
+	s.rec.flush()
+	sum := func(like string) (n int) {
+		s.st.db.QueryRow(`SELECT COALESCE(SUM(requests),0) FROM tr_path WHERE path LIKE ? AND outcome='reject'`, like).Scan(&n)
+		return
+	}
+	total, byReason := sum("mcp:tools/call:ondorio_receipt"), sum("mcp:reject:ondorio_receipt:%")
+	if total != 3 || byReason != total {
+		t.Fatalf("reasons must add up to the reject total: total=%d reasons=%d", total, byReason)
+	}
+	if sum("mcp:reject:ondorio_receipt:bad_enum") != 2 || sum("mcp:reject:ondorio_receipt:bad_json") != 1 {
+		t.Fatal("reason split wrong")
+	}
+}

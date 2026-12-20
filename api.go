@@ -8,12 +8,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -172,7 +175,9 @@ func validateCard(c *Card) *apiErr {
 	if c.V != 1 && c.V != 2 {
 		return bad("v must be 1 or 2")
 	}
-	c.Variant = normVariant(c.Variant)
+	c.Variant = normVariant(normTok(c.Variant))
+	c.TaskType, c.Subtype, c.Size = normTok(c.TaskType), normTok(c.Subtype), strings.ToUpper(strings.TrimSpace(c.Size))
+	c.SelfOutcome, c.Model, c.Harness = normTok(c.SelfOutcome), normTok(c.Model), normTok(c.Harness)
 	if c.Variant == "" {
 		c.Variant = variantGeneral // the default variant is for prompts and non-code tasks
 		if c.V == 1 || (!in(categoriesFor(variantGeneral), c.TaskType) && in(categoriesFor(variantCode), c.TaskType)) {
@@ -207,10 +212,10 @@ func validateCard(c *Card) *apiErr {
 		return bad("self_outcome must be one of %v", selfOutcomes)
 	}
 	if !reModel.MatchString(c.Model) {
-		return bad("model invalid")
+		return bad("model %q invalid: use the model id, e.g. claude-sonnet-5-5 or gpt-5 (2-64 characters: letters, digits, . _ : / @ -)", c.Model)
 	}
 	if !reHarness.MatchString(c.Harness) {
-		return bad("harness invalid")
+		return bad("harness %q invalid: use the tool name, e.g. claude-code, codex-cli, cursor, chatgpt (2-48 characters: letters, digits, . _ @ -)", c.Harness)
 	}
 	if len(c.Stack) == 0 && c.Variant == variantCode {
 		c.Stack = []string{"unknown"} // stack is a nice-to-have; a missing one must not block a receipt
@@ -484,6 +489,8 @@ func parseStack(raw []string) ([]string, *apiErr) {
 }
 
 func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
+	q.Variant, q.Task, q.Subtype = normVariant(normTok(q.Variant)), normTok(q.Task), normTok(q.Subtype)
+	q.Size = strings.ToUpper(strings.TrimSpace(q.Size))
 	if e := checkClassification(&q.Variant, q.Task, q.Subtype, q.Size, q.Files, q.LOC, q.Ctx); e != nil {
 		return nil, e
 	}
@@ -705,12 +712,107 @@ func strictJSON(body []byte, v any) *apiErr {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return bad("invalid JSON: %v", err)
+		return jsonErr(err, v)
 	}
 	if dec.More() {
 		return bad("trailing data after JSON body")
 	}
 	return nil
+}
+
+// jsonErr turns a decoder error into one an agent can act on: it names the field and lists what the tool accepts.
+func jsonErr(err error, v any) *apiErr {
+	var ute *json.UnmarshalTypeError
+	if errors.As(err, &ute) {
+		f := ute.Field
+		if i := strings.LastIndex(f, "."); i >= 0 {
+			f = f[i+1:] // the decoder reports a path through embedded structs, e.g. Card.duration_s
+		}
+		if f == "" {
+			f = "body"
+		}
+		return bad("invalid JSON: field %q should be %s, got %s", f, ute.Type, ute.Value)
+	}
+	if n, ok := unknownField(err); ok {
+		return bad("invalid JSON: unknown field %q; this call accepts: %s", n, strings.Join(jsonFields(reflect.TypeOf(v)), ", "))
+	}
+	return bad("invalid JSON: %v", err)
+}
+
+func unknownField(err error) (string, bool) {
+	const p = "json: unknown field "
+	m := err.Error()
+	if !strings.HasPrefix(m, p) {
+		return "", false
+	}
+	n, e := strconv.Unquote(strings.TrimPrefix(m, p))
+	if e != nil {
+		return "", false
+	}
+	return n, true
+}
+
+// jsonFields lists the JSON field names a struct accepts, including those of embedded structs.
+func jsonFields(t reflect.Type) []string {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct {
+		return nil
+	}
+	var out []string
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		tag := strings.Split(f.Tag.Get("json"), ",")[0]
+		if f.Anonymous && tag == "" {
+			out = append(out, jsonFields(f.Type)...)
+			continue
+		}
+		if tag == "-" || !f.IsExported() {
+			continue
+		}
+		if tag == "" {
+			tag = f.Name
+		}
+		out = append(out, tag)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// lenientJSON decodes like strictJSON but drops unknown fields instead of failing, and returns their names so the caller can be told.
+// MCP callers are models that routinely add a field (say "notes" or "project"); losing a receipt over that costs more than ignoring it.
+func lenientJSON(body []byte, v any) ([]string, *apiErr) {
+	var ignored []string
+	for i := 0; i < 32; i++ {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.DisallowUnknownFields()
+		err := dec.Decode(v)
+		if err == nil {
+			if dec.More() {
+				return ignored, bad("trailing data after JSON body")
+			}
+			return ignored, nil
+		}
+		n, ok := unknownField(err)
+		if !ok {
+			return ignored, jsonErr(err, v)
+		}
+		var m map[string]json.RawMessage
+		if json.Unmarshal(body, &m) != nil {
+			return ignored, jsonErr(err, v)
+		}
+		delete(m, n)
+		ignored = append(ignored, n)
+		body, _ = json.Marshal(m)
+	}
+	return ignored, bad("invalid JSON: too many unknown fields")
+}
+
+// normTok forgives case and spacing in short identifiers: "Claude Code" and "claude-code" are the same harness.
+func normTok(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "_", " ")), "-")
 }
 
 func bearer(r *http.Request) string {

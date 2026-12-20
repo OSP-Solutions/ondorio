@@ -132,8 +132,10 @@ func (s *Server) hMCP(w http.ResponseWriter, r *http.Request) {
 			p.Args = json.RawMessage("{}")
 		}
 		v, e := s.callTool(r, p.Name, p.Args)
-		s.rec.noteMCP("tools/call:"+knownToolName(p.Name), e == nil)
+		tn := knownToolName(p.Name)
+		s.rec.noteMCP("tools/call:"+tn, e == nil)
 		if e != nil {
+			s.rec.noteMCPReject(tn, rejectReason(e))
 			writeJSON(w, 200, rpcResult(req.ID, toolText(map[string]any{"kind": "ondorio.error", "error": e.Msg}, true)))
 			return
 		}
@@ -198,7 +200,8 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 			Budget    float64 `json:"budget_usd"`
 			DeviceKey string  `json:"device_key"`
 		}
-		if e := strictJSON(args, &a); e != nil {
+		ign, e := lenientJSON(args, &a)
+		if e != nil {
 			return nil, e
 		}
 		st, e := parseStack(a.Stack)
@@ -206,16 +209,21 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 			return nil, e
 		}
 		s.notePreflight(firstNonEmpty(bearer(r), a.DeviceKey))
-		return s.doPreflight(pfQuery{Variant: a.Variant, Task: a.TaskType, Subtype: a.Subtype, Stack: st, Size: a.Size, Files: a.Files, LOC: a.LOC, Ctx: a.Ctx, Budget: a.Budget})
+		v, e := s.doPreflight(pfQuery{Variant: a.Variant, Task: a.TaskType, Subtype: a.Subtype, Stack: st, Size: a.Size, Files: a.Files, LOC: a.LOC, Ctx: a.Ctx, Budget: a.Budget})
+		return withIgnored(v, ign), e
 	case "ondorio_receipt":
 		var a struct {
 			Card
 			DeviceKey string `json:"device_key"`
 		}
-		if e := strictJSON(args, &a); e != nil {
+		ign, e := lenientJSON(args, &a)
+		if e != nil {
 			return nil, e
 		}
 		extra := map[string]any{}
+		if len(ign) > 0 {
+			extra["ignored_fields"] = ign
+		}
 		key := firstNonEmpty(bearer(r), a.DeviceKey)
 		if key == "" {
 			// No key at all: make posting one call. Only a valid card creates a device, and creation shares the per-IP register limit.
@@ -262,6 +270,43 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		return envelope("ondorio.outcome", map[string]any{"ok": true}), nil
 	}
 	return nil, &apiErr{404, "unknown tool"}
+}
+
+// rejectReason buckets a tool error into a fixed list, so metrics never carry what the caller typed.
+func rejectReason(e *apiErr) string {
+	m := e.Msg
+	switch {
+	case e.Code == 429:
+		return "rate_limit"
+	case e.Code == 401 || e.Code == 403:
+		return "auth"
+	case e.Code == 404:
+		return "not_found"
+	case strings.Contains(m, "unknown field"):
+		return "unknown_field"
+	case strings.HasPrefix(m, "invalid JSON"):
+		return "bad_json"
+	case strings.Contains(m, "must be one of") || strings.Contains(m, "belongs to variant"):
+		return "bad_enum"
+	case strings.Contains(m, "invalid"):
+		return "bad_format"
+	case e.Code == 400:
+		return "validation"
+	}
+	return "other"
+}
+
+// withIgnored tells the caller which fields were dropped, when the result is an object.
+func withIgnored(v any, ign []string) any {
+	if m, ok := v.(map[string]any); ok && len(ign) > 0 {
+		c := make(map[string]any, len(m)+1)
+		for k, x := range m {
+			c[k] = x
+		}
+		c["ignored_fields"] = ign
+		return c
+	}
+	return v
 }
 
 func firstNonEmpty(a, b string) string {

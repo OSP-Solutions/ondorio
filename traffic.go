@@ -532,12 +532,17 @@ var _ = sql.ErrNoRows
 // built only from fixed method names and our own tool names, so it carries nothing a caller typed. It appears in the admin path table as
 // "mcp:<method>[:<tool>]" with outcomes 2xx (worked) and reject (the tool returned an error).
 func (r *Recorder) noteMCP(label string, ok bool) {
-	now := time.Now()
-	hour := now.Unix() / 3600
-	path, bucket := "mcp:"+label, "2xx"
-	if !ok {
-		bucket = "reject"
-	}
+	r.countMCP("mcp:"+label, map[bool]string{true: "2xx", false: "reject"}[ok])
+}
+
+// noteMCPReject adds the reason for a rejected tool call, from a fixed list, as "mcp:reject:<tool>:<reason>". It is in addition to the
+// plain "reject" count from noteMCP, so the totals still add up (sum of reasons per tool = that tool's reject count).
+func (r *Recorder) noteMCPReject(tool, reason string) {
+	r.countMCP("mcp:reject:"+tool+":"+reason, "reject")
+}
+
+func (r *Recorder) countMCP(path, bucket string) {
+	hour := time.Now().Unix() / 3600
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ps := r.pathSet[hour]
