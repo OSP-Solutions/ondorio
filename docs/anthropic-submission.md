@@ -34,14 +34,16 @@ Two separate submissions at https://claude.ai/directory/manage ("Submit new"): t
 |---|---|
 | `.claude-plugin/plugin.json` in the plugin folder | yes: `plugins/ondorio` (set Plugin path to `plugins/ondorio`) |
 | Repo public before going live | yes (OSP-Solutions/ondorio) |
-| README of at least 40 words, readable by the reviewer | **added** `plugins/ondorio/README.md` (about 350 words), which also lists everything the plugin runs, sends and fetches, as the scan expects |
+| README of at least 40 words, readable by the reviewer | **added** `plugins/ondorio/README.md` (over 40 words), which lists what the plugin sends, as the scan expects |
 | LICENSE | `license: MIT` in plugin.json |
 | author, description, version | **added** `author`; version follows releases |
-| Unpinned launchers are rejected | **fixed**: the hook now runs `npx -y ondorio@0.5.5 settle --quiet`; `scripts/ship.sh bump` rewrites the pin and `TestVersionsAgree` fails if it drifts. Anthropic's checklist says a pinned npx package is "always held" for a reviewer, so expect a human review, not an instant pass. Alternative: drop the hook from the plugin for a faster pass and rely on `npx ondorio init --hooks`; your call |
+| Hooks | **removed**: the directory accepts command hooks only from Verified organizations (the portal's Validate blocked the first version). The plugin now has no hooks and runs no commands; automatic outcome checks stay in the separate client (`npx ondorio init --hooks`, documented in the README) |
+| Icon | **added** `.claude-plugin/icon.png` (512x512 PNG, source `scripts/plugin-icon.svg`); the portal says the first save or submit fixes the icon for good, so check it first |
+| privacyPolicyUrl | **set** in plugin.json |
 | No credentials, no symlinks, no binaries, no `.DS_Store` | none in `plugins/ondorio` (text files only) |
 | Remote MCP in `.mcp.json` as `type: http` with https URL | yes |
 | Skill front matter valid | yes (`name`, single-line `description`) |
-| Undisclosed behaviour | disclosed in the README: git reads, outcome signals to ondorio.com, optional `gh` use with your own login, local files, npm download |
+| Undisclosed behaviour | the plugin only declares the remote MCP server and a skill; what the tools send is disclosed in the README |
 | One plugin per submission in a marketplace repo | yes |
 | `claude plugin validate plugins/ondorio` | **not run** (the `claude` CLI is not on this machine). The portal's Validate button runs more checks; fix what it flags |
 
@@ -70,7 +72,7 @@ Two separate submissions at https://claude.ai/directory/manage ("Submit new"): t
 
 - **Repository:** OSP-Solutions/ondorio, **plugin path:** `plugins/ondorio`, **branch:** default (main). Push the new commit first, then Validate. Choose "GitHub push webhook" if you can grant admin access, else "Scheduled check only".
 - **Listing:** read from plugin.json and the README (description is already set).
-- **Data handling:** reads personal data: no. Stores personal data: no, only anonymous task cards; the device key is stored hashed. Sends data to services other than declared connectors: yes, outcome signals go to ondorio.com (our own server, the declared connector) and the hook downloads the pinned npm package; if `gh` is installed it queries GitHub with the user's own login. Retention: kept until a contributor asks for removal (privacy page; **confirm this is what you want to state**). Intended for people under 18: no, it is a developer tool (**confirm**).
+- **Data handling:** reads personal data: no. Stores personal data: no, only anonymous task cards; the device key is stored hashed. Sends data to services other than declared connectors: no, the plugin only talks to ondorio.com (the declared connector). Retention: kept until a contributor asks for removal (privacy page; **confirm this is what you want to state**). Intended for people under 18: no, it is a developer tool (**confirm**).
 - **Contact email:** yours; I have not put any email in this file.
 
 ## 4. Order
@@ -78,4 +80,4 @@ Two separate submissions at https://claude.ai/directory/manage ("Submit new"): t
 1. Push the plugin changes (this commit), then run Validate in the portal for the plugin; fix what it flags.
 2. Add the server as a custom connector in Claude and try each read tool once.
 3. Submit the connector, then the plugin (each is its own submission; 10 per 24 hours is no issue).
-4. Expect an automatic scan, then possibly human review. The hook pin means the plugin may be held for review. Escalations: mcp-review@anthropic.com.
+4. Expect an automatic scan, then possibly human review. Escalations: mcp-review@anthropic.com.

@@ -44,11 +44,6 @@ func TestVersionsAgree(t *testing.T) {
 			t.Errorf("%s says %q, want %q", name, got, want)
 		}
 	}
-	// the plugin's hook runs an exact npm version (the Anthropic directory rejects unpinned launchers)
-	hooks, _ := os.ReadFile("plugins/ondorio/hooks/hooks.json")
-	if !strings.Contains(string(hooks), "npx -y ondorio@"+want+" ") {
-		t.Errorf("plugins/ondorio/hooks/hooks.json must run ondorio@%s", want)
-	}
 	ts, _ := testServer(t, 3)
 	defer ts.Close()
 	_, body, _ := get(t, ts.URL+"/.well-known/agent-card.json", "")

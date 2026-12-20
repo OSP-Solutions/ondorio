@@ -54,6 +54,15 @@ if mcp:
             for h in (s.get("headers") or {}).values():
                 if re.search(r"(?i)(bearer\s+[A-Za-z0-9._-]{16,}|sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,})", str(h)): add("BLOCKS", "secret in MCP headers")
 hk = load("hooks/hooks.json")
+if hk is not None and any(h.get("type") for g in sum((hk.get("hooks") or {}).values(), []) for h in g.get("hooks", [])):
+    add("BLOCKS", "hooks of any type are accepted only from Verified organizations: remove them (a skill or slash command can hold instructions instead)")
+ic = [f for f in (".claude-plugin/icon.png", ".claude-plugin/icon.jpg") if os.path.isfile(os.path.join(root, f))]
+if not ic: add("WARN", "no square icon: add .claude-plugin/icon.png (512-2048 px, under 2 MB)")
+else:
+    import struct
+    b = open(os.path.join(root, ic[0]), "rb").read(); w, h2 = struct.unpack(">II", b[16:24]) if b[:4] == b"\x89PNG" else (0, 0)
+    if ic[0].endswith(".png") and (w != h2 or not 512 <= w <= 2048 or len(b) > 2 << 20): add("WARN", f"icon must be square 512-2048 px under 2 MB (is {w}x{h2}, {len(b)} bytes)")
+if m.get("privacyPolicyUrl") is None: add("WARN", "set privacyPolicyUrl in plugin.json")
 if hk:
     if not isinstance(hk.get("hooks"), (dict,)) and "modules" not in hk: add("BLOCKS", "hooks.json needs a top-level hooks object or modules array")
     EVENTS = {"PreToolUse", "PostToolUse", "Notification", "UserPromptSubmit", "Stop", "SubagentStop", "PreCompact", "SessionStart", "SessionEnd"}

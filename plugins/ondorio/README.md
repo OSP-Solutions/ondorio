@@ -6,25 +6,27 @@ Outcome data for AI agents. Before a substantial task, Claude can ask Ondorio wh
 
 - **MCP server** (`.mcp.json`): the remote server `https://ondorio.com/mcp` (Streamable HTTP, no authentication). Tools: `ondorio_preflight`, `ondorio_classify` and `ondorio_taxonomy` only read; `ondorio_receipt`, `ondorio_outcome` and `ondorio_register` write.
 - **Skill** (`skills/ondorio/SKILL.md`): tells Claude when to look up and when to record, and to keep prompts, code and paths out of every field.
-- **SessionStart hook** (`hooks/hooks.json`): runs `npx -y ondorio@<version> settle --quiet`, a pinned release of the open-source client.
 
-## What it runs, sends and fetches
+The plugin has no hooks and runs no commands.
 
-Everything the plugin does, in full:
+## What it sends
 
-- **The hook** runs `settle` in the current project at session start. It reads local git history (commit, whether the change is still reachable from the main branch a week later and not reverted, how much of it was later rewritten) for receipts Claude recorded earlier, and sends only those yes/no signals and a number between 0 and 1 to `https://ondorio.com/v1/outcomes`. If the GitHub CLI (`gh`) is installed and signed in, it also asks GitHub whether CI passed and whether a pull request was merged for those commits, using your existing `gh` login on your machine; the token is never sent to Ondorio. Without `gh`, that step is skipped. It never sends commit messages, code, file names or repository URLs. It also downloads the pinned `ondorio` package from the public npm registry if it is not cached.
-- **The MCP tools** send what Claude puts in the call: enumerated task fields (task type, size buckets, model, harness, optional token counts and duration). The classify tool receives a one-sentence task description, scores it and discards it.
-- **Local state:** an anonymous device key in `~/.config/ondorio` and pending receipts in `.ondorio/` inside the project (the client adds it to `.gitignore`).
-- Nothing else is read, sent or fetched, and the plugin does not change Claude's permission settings.
+- **The MCP tools** send what Claude puts in the call: enumerated task fields (task type, size buckets, model, harness, optional token counts and duration). The classify tool receives a one-sentence task description, scores it and discards it. The first `ondorio_receipt` creates an anonymous device; its key is returned to Claude, and only a hash is stored on the server.
+- Nothing is read from your files or git history by the plugin, and it does not change Claude's permission settings. Nothing else is sent or fetched.
 
-Privacy details: https://ondorio.com/privacy. Trust model and limits: https://ondorio.com/trust.
+Privacy policy: https://ondorio.com/privacy
+Trust model and limits: https://ondorio.com/trust
+
+## Optional: automatic outcome checks
+
+Outcomes for code (was it committed, is it still on the main branch a week later) are checked by the separate open-source client, which you install yourself and which is not part of this plugin: run `npx ondorio init --hooks` in a project. That client reads local git history and sends only yes/no signals and a number between 0 and 1; see https://ondorio.com/docs for what it changes.
 
 ## Install
 
     claude plugin marketplace add OSP-Solutions/ondorio
     claude plugin install ondorio@ondorio
 
-Without the plugin: `npx ondorio init --hooks` in a project, or `claude mcp add --transport http ondorio https://ondorio.com/mcp`.
+Without the plugin: `npx ondorio init` in a project, or `claude mcp add --transport http ondorio https://ondorio.com/mcp`.
 
 ## License
 

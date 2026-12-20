@@ -28,7 +28,6 @@ def j(p,f):
 j('client/package.json',lambda d:d.__setitem__('version',v))
 j('plugins/ondorio/.claude-plugin/plugin.json',lambda d:d.__setitem__('version',v))
 j('site/openapi.json',lambda d:d['info'].__setitem__('version',v))
-h=open('plugins/ondorio/hooks/hooks.json').read(); open('plugins/ondorio/hooks/hooks.json','w').write(re.sub(r'ondorio@[0-9][0-9.]*',  'ondorio@'+v, h))
 t=open('site/.well-known/mcp.json').read(); open('site/.well-known/mcp.json','w').write(re.sub(r'("version": ")[^"]+',r'\g<1>'+v,t,1))
 def reg(d):
     d['version']=v
