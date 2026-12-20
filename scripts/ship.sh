@@ -53,9 +53,9 @@ PY
     echo "  cd $PWD/registry && mcp-publisher login http --domain ondorio.com --private-key \"\$(cat ~/.config/ondorio-registry/private-key.hex)\" && mcp-publisher publish" ;;
   check)
     echo "repo   $(python3 -c "import json;print(json.load(open('client/package.json'))['version'])")"
-    echo "server $(curl -s https://ondorio.com/.well-known/mcp.json | python3 -c "import json,sys;print(json.load(sys.stdin)['version'])")"
+    echo "server $(curl -s --retry 3 --retry-all-errors -m 15 https://ondorio.com/.well-known/mcp.json | python3 -c "import json,sys;print(json.load(sys.stdin)['version'])")"
     echo "npm    $(npm view ondorio version 2>/dev/null)"
-    echo "registry $(curl -s 'https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio' | python3 -c "
+    echo "registry $(curl -s --retry 3 --retry-all-errors -m 15 'https://registry.modelcontextprotocol.io/v0/servers?search=com.ondorio/ondorio' | python3 -c "
 import json,sys
 for s in json.load(sys.stdin).get('servers',[]):
     if s.get('_meta',{}).get('io.modelcontextprotocol.registry/official',{}).get('isLatest'): print(s['server']['version'])") (latest)" ;;
