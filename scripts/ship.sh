@@ -13,6 +13,7 @@ cmd="${1:-}"; [ $# -gt 0 ] && shift
 test_all() {
   docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine sh -c 'gofmt -l *.go; go vet ./... && go test ./... 2>&1 | tail -5'
   (cd client && npm test 2>&1 | grep -E "^ℹ (pass|fail)")
+  python3 scripts/check-plugin.py || true
 }
 
 case "$cmd" in
