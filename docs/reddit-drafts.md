@@ -84,4 +84,7 @@ Remote server: `https://ondorio.com/mcp` (no auth) · or `npx -y ondorio mcp` ·
 ---
 
 ## After posting
+r/ClaudeAI: posted 2026-12-20 (URL: add here). Check admin Channels for `ref:reddit-claudeai` on 2026-12-21 and 2026-12-22.
+r/mcp: not posted yet.
+
 Paste the URLs here and I will record them in docs/launch.md and check admin Channels for `ref:reddit-claudeai` / `ref:reddit-mcp` the next day.
