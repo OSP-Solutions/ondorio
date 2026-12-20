@@ -20,3 +20,19 @@
     el.appendChild(b);
   });
 })();
+
+// Home page: replace the proof line's fallback text with live counts. Same single line, so nothing shifts.
+(function () {
+  "use strict";
+  var el = document.getElementById("proof");
+  if (!el || !window.fetch) return;
+  fetch("/v1/stats", { headers: { Accept: "application/json" } }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    var s = d && d.stats;
+    if (!s || !(s.receipts > 0)) return;
+    var n = function (v) { return Number(v).toLocaleString("en-US"); };
+    var v = s.receipts_with_verified_outcome;
+    el.innerHTML = "<b>" + n(s.receipts) + "</b> " + (s.receipts === 1 ? "receipt" : "receipts") + " from <b>" + n(s.devices) + "</b> " +
+      (s.devices === 1 ? "device" : "devices") + (v > 0 ? ", <b>" + n(v) + "</b> with an outcome checked from git" : "") +
+      ". <a href=\"/state\">State of the data</a>";
+  }).catch(function () {});
+})();

@@ -21,6 +21,7 @@ h1{font-size:clamp(1.9rem,4.6vw,3rem);line-height:1.12;letter-spacing:-.03em;mar
 .lede{font-size:1.12rem;color:var(--mut);max-width:700px;margin:0 0 24px}
 .cmd{display:inline-flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 16px;font:15px ui-monospace,SFMono-Regular,Menlo,monospace}.cmd b{color:var(--acc);font-weight:400}
 .btn{display:inline-block;background:var(--acc);color:#04130d;font-weight:600;padding:11px 18px;border-radius:9px;text-decoration:none;margin:14px 10px 0 0}.btn.s{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.alts a{display:inline-block;margin:14px 18px 0 6px;padding:11px 2px;font-weight:600}.proof{margin:18px 0 0;font-size:14px;color:var(--mut);min-height:22px}.proof b{color:var(--fg)}
 @media (prefers-color-scheme:light){.btn{color:#fff}.btn.s{color:var(--fg)}}
 section{padding:34px 0;border-top:1px solid var(--line)}h2{font-size:1.5rem;letter-spacing:-.02em;margin:0 0 12px}h3{margin:0 0 6px;font-size:1.05rem}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));margin-top:18px}
@@ -62,8 +63,13 @@ def footer():
     return '<footer><div class="w">' + "".join(f'<a href="{u}">{n}</a>' for u, n in FOOT) + '<p class="note">© Ondorio · ondorio.com</p></div></footer>'
 
 
+OG_IMAGES = {"/code-mode": "og-code-mode.png", "/normal-mode": "og-normal-mode.png", "/start": "og-start.png",
+             "/connect": "og-connect.png", "/agents": "og-agents.png", "/trust": "og-trust.png"}
+
+
 def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js=""):
     url = ORIGIN + path
+    og_img = ORIGIN + "/" + OG_IMAGES.get(path, "og.png")
     crumbs = ""
     if crumb:
         crumbs = f'<p class="crumbs"><a href="/">Ondorio</a> / {e(crumb)}</p>'
@@ -83,8 +89,8 @@ def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="
 <meta name="theme-color" content="#0b0d10">
 <meta property="og:type" content="{og_type}"><meta property="og:site_name" content="Ondorio">
 <meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}">
-<meta property="og:url" content="{url}"><meta property="og:image" content="{ORIGIN}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{e(title)}"><meta name="twitter:description" content="{e(desc)}"><meta name="twitter:image" content="{ORIGIN}/og.png">
+<meta property="og:url" content="{url}"><meta property="og:image" content="{og_img}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{e(title)}"><meta name="twitter:description" content="{e(desc)}"><meta name="twitter:image" content="{og_img}">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
 <link rel="service-desc" type="application/json" href="/openapi.json">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -140,7 +146,8 @@ home = f"""<div class="hero">
 <h1>Know what <em>actually worked</em> before your AI agent starts.</h1>
 <p class="lede">Ondorio is shared memory of real outcomes for AI agents. Before a task, your agent asks which models and approaches held up on similar work. Afterwards it reports what happened, and with the installed client Ondorio checks git and CI days later. No benchmarks, no manual reporting.</p>
 <div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><br>
-<a class="btn" href="/start">Get started in 30 seconds</a><a class="btn s" href="/try">Try it in your browser</a><a class="btn s" href="https://www.npmjs.com/package/ondorio">View on npm</a>
+<a class="btn" href="/start">Get started in 30 seconds</a><span class="alts"><a href="/try">Try it in your browser</a><a href="https://www.npmjs.com/package/ondorio">View on npm</a></span>
+<p class="proof" id="proof"><a href="/state">See live counts</a> of receipts, contributors and outcomes checked from git.</p>
 <p class="note">Free. No account. Developers: one command, reversible with <code>npx ondorio uninstall</code>. Everyone else: use it from your browser or with ChatGPT, Claude or Gemini, no install.</p>
 </div>
 
