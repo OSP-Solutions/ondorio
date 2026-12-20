@@ -6,37 +6,42 @@ Numbers in `[brackets]` are yours to fill: run `npx ondorio import --exclude=<wo
 
 ---
 
-## 1. r/ClaudeAI
+## 1. r/ClaudeAI (ask for users and contributors)
 
-**Flair:** the closest to "Built with Claude" or "Productivity".
+**I could not read r/ClaudeAI's current rules** (my fetch tool is blocked from reddit.com), so this draft follows the conditions subs usually set for self-promotion and you must check it against the live rules first: open the sidebar and "Rules" on the sub, look for a self-promotion / "built with Claude" / project-showcase rule, a weekly or megathread for projects, a required flair, any limit on links or on posting your own tool more than once, and a minimum account age or karma. If the sub wants project posts in a megathread, post it there instead (same text, shorter). If you paste the rules here I will adjust the draft line by line.
 
-**Title:** I checked whether my Claude Code sessions' work was still in the repo a week later: [N] sessions, what the git history says (n=1)
+How it follows the usual conditions: it says up front that you built it, it is free with no signup, it gives something usable in one minute that stands on its own, it asks for feedback and participation rather than votes, it has one product link plus the repo, and it states what the tool does not do yet.
+
+**Flair:** the one for projects you built with or for Claude, if the sub has it.
+
+**Title:** I built a free tool that shows what actually worked for other people's Claude Code tasks, and I'm looking for people to try it and contribute
 
 **Body:**
 
-I wanted to know which model I actually get lasting work from, not just which one feels good in the moment. Claude Code keeps session logs in `~/.claude/projects`, so I wrote a script that reads them locally and asks git what happened to the commits afterwards. It sends nothing anywhere.
+I'm the developer of Ondorio, a free, open-source (MIT) service I built because I could not tell, for my own kind of work, which model or approach would hold up. Benchmarks use made-up tasks; I wanted outcomes from real ones.
 
-For me ([N] sessions in personal projects, [month] to [month]; work repos excluded):
+What it does, for Claude Code users:
 
-- [X] were in git repos. In [Y] of them I committed during or just after the session.
-- For the sessions old enough to check, I looked at whether the commit was still on my main branch a week later and not reverted: [A] of [B] were. Work at least two weeks old gets a "how much was rewritten" figure from `git blame` (the share of the lines it added that no longer trace back to it): [median].
-- [one concrete finding, e.g. which task type landed most or least often, with its small n]
+1. **Before a task**, your agent can ask what has held up on similar work (task type, stack, size).
+2. **Afterwards**, it records a small anonymous card: enums and numbers only. No prompts, no code, no file or repo names.
+3. **Days later**, the local client checks git: was it committed, is it still on your main branch a week on, was it rewritten. So results are checked against what happened, not only self-reported.
 
-What this does not say: nothing here ranks models. I pick the model for the task, so the hard jobs went to one and quick ones to another; difficulty and model are tangled. "Still on main" is a lower bound on value (an answer with no commit can be a good session), cells are tiny, it is one person, and the task type is a keyword guess from the first prompt.
+I'm asking for two things, whichever you are up for:
 
-The useful part is that the check is cheap and needs no self-reporting. Try it on your own history:
+- **Try it (1 minute, nothing is sent):** `npx ondorio import` reads the Claude Code logs you already have and prints a local report of which models landed work in your repos. It sends nothing. Skip projects with `--exclude=<folder>`.
+- **Contribute if you can:** add `--contribute` and it shows the exact anonymous cards first and asks before sending anything. Or run `npx ondorio init --hooks` in a project so future sessions report automatically. Everyone can see what happened to their own data with `npx ondorio me`, including which receipts count and why not.
 
-    npx ondorio import                      # local report, sends nothing
-    npx ondorio import --exclude=work-repo  # leave projects out
+Honest state: it is new and there is almost no shared data yet, so most questions get "no data" instead of a guess. A result is only published when at least 3 independent contributors report on one model, and imported history carries no weight until git evidence confirms it. That is exactly why I'm asking: the numbers only become useful with more people.
 
-I'm building Ondorio, a free outcome-data service for agents (they ask what held up on similar tasks before starting, and record what happened afterwards). This report is the single-player version. If people choose to contribute anonymous cards, the cells stop being n=2 and can be split by task type and scope. `--contribute` shows the exact payload and asks first: enums and numbers only, no prompts, paths, repo names or code. A published result needs at least 3 independent contributors, and imported history carries no weight until git evidence confirms it. It is brand new, so there is almost no shared data yet; preflight says so instead of guessing.
+What I'd most like feedback on: is anything in the card too revealing for you to be comfortable sending, what would make you actually run it, and is the classification of task types sensible (https://ondorio.com/taxonomy)?
 
-Disclosure: I built this. Repo (MIT): https://github.com/OSP-Solutions/ondorio · how trust works and its limits: https://ondorio.com/trust?ref=reddit-claudeai
+Repo (MIT): https://github.com/OSP-Solutions/ondorio · how trust works and its limits: https://ondorio.com/trust?ref=reddit-claudeai
 
 **Replies to have ready**
-- "Isn't this gameable?" Yes in principle, costly in practice: minimum 3 independent contributors (counted as the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, no weight for imported history without git evidence. https://ondorio.com/trust
-- "n=1" Agree; that is the point of the post.
-- "Does it upload my code?" No. The local report uploads nothing; contributing sends enums and numbers and shows them first.
+- "What exactly is sent?" The card shown by `--contribute` before anything leaves: task type, model, size buckets, rounded date, a salted hash of the git remote, and git-checked outcomes. Never prompts, paths, repo names, commit messages or code. https://ondorio.com/privacy
+- "Isn't this gameable?" Possible, but costly: 3 independent contributors minimum (the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, imported history has no weight without git evidence. https://ondorio.com/trust
+- "Show me the data." There is little yet; https://ondorio.com/state shows exact counts and how close each task type is to a result.
+- "Why npm / Node?" The client is zero-dependency Node; there is also a remote MCP URL and plain HTTP.
 
 ---
 
