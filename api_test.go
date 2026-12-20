@@ -241,3 +241,31 @@ func TestAgentCardAndFavicon(t *testing.T) {
 		t.Fatalf("favicon.ico: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 }
+
+// The Anthropic connector directory flags a parameter that has an enum but no type. Every enum in every tool schema must carry a type.
+func TestMCPToolSchemasTypeEveryParameter(t *testing.T) {
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if _, ok := x["enum"]; ok {
+				if _, ok := x["type"]; !ok {
+					t.Errorf("%s has an enum but no type", path)
+				}
+			}
+			for k, c := range x {
+				walk(path+"."+k, c)
+			}
+		case []any:
+			for i, c := range x {
+				walk(fmt.Sprintf("%s[%d]", path, i), c)
+			}
+		}
+	}
+	for _, tl := range tools {
+		var schema any
+		raw, _ := json.Marshal(tl["inputSchema"])
+		json.Unmarshal(raw, &schema)
+		walk(tl["name"].(string), schema)
+	}
+}
