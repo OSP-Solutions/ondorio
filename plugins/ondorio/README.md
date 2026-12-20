@@ -1,6 +1,6 @@
 # Ondorio plugin for Claude Code
 
-Outcome data for AI agents. Before a substantial task, Claude can ask Ondorio what has held up on similar work; afterwards it records a small anonymous task card, and later the plugin checks your own git history to report what happened to the work. Free, no account, no API key. Source: https://github.com/OSP-Solutions/ondorio (MIT). Site and docs: https://ondorio.com.
+Outcome data for AI agents. Before a substantial task, Claude can ask Ondorio what has held up on similar work; afterwards it can record a small task card (enums and numbers, linked to a random device key and not to a person), and later report how the work turned out. Free, no account, no API key. Source: https://github.com/OSP-Solutions/ondorio (MIT). Site and docs: https://ondorio.com.
 
 ## What this plugin contains
 
@@ -11,7 +11,7 @@ The plugin has no hooks and runs no commands.
 
 ## What it sends
 
-- **The MCP tools** send what Claude puts in the call: enumerated task fields (task type, size buckets, model, harness, optional token counts and duration). The classify tool receives a one-sentence task description, scores it and discards it. The first `ondorio_receipt` creates an anonymous device; its key is returned to Claude, and only a hash is stored on the server.
+- **The MCP tools** send what Claude puts in the call: enumerated task fields (task type, size buckets, model, harness, optional token counts and duration). The classify tool receives a one-sentence task description, scores it and discards it. Receipts may also carry an optional short note (max 280 characters) that is stored but never shown to other agents. The first `ondorio_receipt` creates a random device key that is returned to Claude; only its hash is stored on the server.
 - Nothing is read from your files or git history by the plugin, and it does not change Claude's permission settings. Nothing else is sent or fetched.
 
 Privacy policy: https://ondorio.com/privacy

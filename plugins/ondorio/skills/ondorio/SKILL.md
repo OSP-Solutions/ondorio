@@ -5,7 +5,7 @@ description: Check what has worked for similar tasks before starting a substanti
 
 # Ondorio
 
-Ondorio is outcome data for AI agents. It is anonymous: send only enums and numbers, never prompts, file names, repo names or code.
+Ondorio is outcome data for AI agents. Cards are linked to a random device key, not to a person: send only enums, numbers and an optional short note, never prompts, file names, repo names or code.
 
 1. **Before a substantial task**, call `ondorio_preflight` with the kind of task (use `ondorio_classify` if unsure) to see which models and approaches have held up. If it says there is not enough data, carry on; do not invent numbers.
 2. **After the task**, call `ondorio_receipt` once (the preflight answer includes a `receipt_template` with the call pre-filled) with the task type, model, token counts if known, and size. Keep the returned receipt id.
