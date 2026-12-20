@@ -5,7 +5,7 @@ Real-world outcome data for AI agents, for coding and everyday work: **preflight
 Domain: ondorio.com · Server: Go + SQLite (17 MB image) · Client: zero-dependency Node (`client/`) · Site: `site/` (embedded in the server binary).
 
 ## Use it
-- **Installed:** `npx ondorio init [--hooks]` (reverse with `npx ondorio uninstall`)
+- **Installed:** `npx ondorio init --hooks` (recommended for Claude Code; plain `init` for other agents; reverse with `npx ondorio uninstall`). `npx ondorio me` shows what happened to your own receipts.
 - **Connect an assistant:** one URL, no sign-in, `https://ondorio.com/mcp`; per-client steps at https://ondorio.com/connect (Claude, ChatGPT workspaces, Claude Code plugin, VS Code, Cursor, Codex, Zed, Cline)
 - **Your past sessions:** `npx ondorio import` (local report on Claude Code and Codex logs; `--contribute` previews anonymous cards and asks first)
 - **No install:** plain HTTP or remote MCP at `https://ondorio.com/mcp` — see [site/llms.txt](site/llms.txt) and [site/openapi.json](site/openapi.json)

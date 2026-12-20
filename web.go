@@ -346,6 +346,7 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	})
 	mux.HandleFunc("POST /v1/classify", s.limit(s.read, s.hClassify))
 	mux.HandleFunc("GET /v1/stats", s.limit(s.read, s.hStats))
+	mux.HandleFunc("GET /v1/me", s.limit(s.read, s.hMe))
 	mux.HandleFunc("POST /mcp", s.hMCP)
 	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "POST")

@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -507,6 +508,7 @@ func (s *Server) buildReport(q url.Values) (map[string]any, error) {
 		"filters": map[string]string{"route": q.Get("route"), "method": q.Get("method"), "status": q.Get("status"), "audience": q.Get("audience"), "agent": q.Get("agent")},
 		"totals":  totalOut, "series": series, "statuses": statusRows,
 		"by_route": group("grp", 30), "by_agent": group("agent", 25), "by_method": group("method", 10),
+		"mcp":         s.mcpSummary(w, q),
 		"top_paths":   s.topPaths(w, q, false),
 		"error_paths": s.topPaths(w, q, true),
 		"top_clients": s.topClients(clientWhere, clientArgs),
@@ -551,6 +553,70 @@ func (s *Server) channels(w window) []map[string]any {
 		v := s.count(`SELECT COUNT(DISTINCT client) FROM tr_chan_v WHERE hour >= ? AND hour < ? AND source = ?`, h0, h1, r.src)
 		out = append(out, map[string]any{"source": r.src, "page_views": r.human, "other_views": r.other, "visitors": v})
 	}
+	return out
+}
+
+// mcpSummary folds the "mcp:*" pseudo-paths into one table of what agents do over MCP: each method or tool with its ok and rejected
+// counts, and for rejected tool calls the reason split (fixed reason names, never caller text).
+func (s *Server) mcpSummary(w window, q url.Values) []map[string]any {
+	out := []map[string]any{}
+	if q.Get("audience") != "" || q.Get("agent") != "" {
+		return out
+	}
+	h0, h1 := w.start/60, (w.end+59)/60
+	rs, err := s.st.db.Query(`SELECT path, outcome, SUM(requests) FROM tr_path WHERE hour >= ? AND hour < ? AND path LIKE 'mcp:%' GROUP BY path, outcome`, h0, h1)
+	if err != nil {
+		return out
+	}
+	defer rs.Close()
+	rows := map[string]map[string]any{}
+	order := []string{}
+	get := func(k string) map[string]any {
+		if rows[k] == nil {
+			rows[k] = map[string]any{"name": k, "ok": int64(0), "reject": int64(0), "reasons": map[string]int64{}}
+			order = append(order, k)
+		}
+		return rows[k]
+	}
+	type reason struct {
+		tool, why string
+		n         int64
+	}
+	var reasons []reason
+	for rs.Next() {
+		var path, outc string
+		var n int64
+		if rs.Scan(&path, &outc, &n) != nil {
+			continue
+		}
+		rest := strings.TrimPrefix(path, "mcp:")
+		if strings.HasPrefix(rest, "reject:") {
+			if p := strings.SplitN(strings.TrimPrefix(rest, "reject:"), ":", 2); len(p) == 2 {
+				reasons = append(reasons, reason{p[0], p[1], n})
+			}
+			continue
+		}
+		r := get(strings.TrimPrefix(rest, "tools/call:"))
+		if outc == "2xx" {
+			r["ok"] = r["ok"].(int64) + n
+		} else {
+			r["reject"] = r["reject"].(int64) + n
+		}
+	}
+	for _, r := range reasons {
+		get(r.tool)["reasons"].(map[string]int64)[r.why] += r.n
+	}
+	for _, k := range order {
+		out = append(out, rows[k])
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		ta, tb := a["ok"].(int64)+a["reject"].(int64), b["ok"].(int64)+b["reject"].(int64)
+		if ta != tb {
+			return ta > tb
+		}
+		return a["name"].(string) < b["name"].(string)
+	})
 	return out
 }
 

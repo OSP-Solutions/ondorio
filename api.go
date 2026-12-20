@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -177,7 +178,7 @@ func validateCard(c *Card) *apiErr {
 	}
 	c.Variant = normVariant(normTok(c.Variant))
 	c.TaskType, c.Subtype, c.Size = normTok(c.TaskType), normTok(c.Subtype), strings.ToUpper(strings.TrimSpace(c.Size))
-	c.SelfOutcome, c.Model, c.Harness = normTok(c.SelfOutcome), normTok(c.Model), normTok(c.Harness)
+	c.SelfOutcome, c.Model, c.Harness = normTok(c.SelfOutcome), canonModel(c.Model), normTok(c.Harness)
 	if c.Variant == "" {
 		c.Variant = variantGeneral // the default variant is for prompts and non-code tasks
 		if c.V == 1 || (!in(categoriesFor(variantGeneral), c.TaskType) && in(categoriesFor(variantCode), c.TaskType)) {
@@ -708,6 +709,15 @@ func decode(r *http.Request, v any) *apiErr {
 	return strictJSON(body, v)
 }
 
+// decodeLenient is decode() that ignores unknown fields and reports their names (see lenientJSON).
+func decodeLenient(r *http.Request, v any) ([]string, *apiErr) {
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 16<<10))
+	if err != nil {
+		return nil, bad("body too large or unreadable (max 16 KB)")
+	}
+	return lenientJSON(body, v)
+}
+
 func strictJSON(body []byte, v any) *apiErr {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
@@ -809,6 +819,61 @@ func lenientJSON(body []byte, v any) ([]string, *apiErr) {
 	return ignored, bad("invalid JSON: too many unknown fields")
 }
 
+var reVerDot = regexp.MustCompile(`(\d)\.(\d)`)
+
+// canonModel folds spellings of one model id together: "claude-sonnet-5.5", "Claude Sonnet 5.5" and "claude-sonnet-5-5" are one model, and
+// a trailing "-latest" is not part of the name. Importers already write the hyphen form, so that is the canonical one.
+func canonModel(m string) string {
+	m = normTok(m)
+	for reVerDot.MatchString(m) {
+		m = reVerDot.ReplaceAllString(m, "$1-$2")
+	}
+	return strings.TrimSuffix(m, "-latest")
+}
+
+// withExtra returns v with extra keys added when v is an object (a copy, so cached values are never changed).
+func withExtra(v any, extra map[string]any) any {
+	m, ok := v.(map[string]any)
+	if !ok || len(extra) == 0 {
+		return v
+	}
+	c := make(map[string]any, len(m)+len(extra))
+	for k, x := range m {
+		c[k] = x
+	}
+	for k, x := range extra {
+		c[k] = x
+	}
+	return c
+}
+
+func ignoredExtra(ign []string) map[string]any {
+	if len(ign) == 0 {
+		return nil
+	}
+	return map[string]any{"ignored_fields": ign}
+}
+
+// receiptTemplate is what a caller needs to report the task it just asked about: the receipt call with the fields the preflight already
+// fixed filled in. It is a template of our own API, not advice about the task.
+func receiptTemplate(q pfQuery) map[string]any {
+	variant := inferVariant(normVariant(normTok(q.Variant)), normTok(q.Task))
+	args := map[string]any{"variant": variant, "task_type": normTok(q.Task), "model": "<your model id>", "harness": "<your tool name>", "self_outcome": "success | partial | fail | unknown"}
+	if q.Subtype != "" {
+		args["subtype"] = normTok(q.Subtype)
+	}
+	if len(q.Stack) > 0 {
+		args["stack"] = q.Stack
+	}
+	return map[string]any{
+		"when":      "after the task is done",
+		"tool":      "ondorio_receipt",
+		"rest":      "POST /v1/receipts",
+		"arguments": args,
+		"note":      "Only task_type, model, harness and self_outcome are required; no device key is needed the first time over MCP. Leave out anything you do not know.",
+	}
+}
+
 // normTok forgives case and spacing in short identifiers: "Claude Code" and "claude-code" are the same harness.
 func normTok(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
@@ -863,7 +928,8 @@ func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var c Card
-	if e := decode(r, &c); e != nil {
+	ign, e := decodeLenient(r, &c)
+	if e != nil {
 		writeErr(w, e)
 		return
 	}
@@ -872,7 +938,7 @@ func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
-	writeJSON(w, 201, envelope("ondorio.receipt", map[string]any{"receipt_id": id, "next": "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."}))
+	writeJSON(w, 201, withExtra(envelope("ondorio.receipt", map[string]any{"receipt_id": id, "next": "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."}), ignoredExtra(ign)))
 }
 
 func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
@@ -882,7 +948,8 @@ func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var o OutcomeReq
-	if e := decode(r, &o); e != nil {
+	ign, e := decodeLenient(r, &o)
+	if e != nil {
 		writeErr(w, e)
 		return
 	}
@@ -890,7 +957,7 @@ func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
-	writeJSON(w, 201, envelope("ondorio.outcome", map[string]any{"ok": true}))
+	writeJSON(w, 201, withExtra(envelope("ondorio.outcome", map[string]any{"ok": true}), ignoredExtra(ign)))
 }
 
 func cacheable(w http.ResponseWriter) { w.Header().Set("Cache-Control", "public, max-age=60") }
@@ -909,12 +976,14 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v, e := s.doPreflight(pfQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
-		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget})
+	pq := pfQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget}
+	v, e := s.doPreflight(pq)
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
+	v = withExtra(v, map[string]any{"receipt_template": receiptTemplate(pq)})
 	s.notePreflight(bearer(r))
 	cacheable(w)
 	s.writeSigned(w, r, 200, v)

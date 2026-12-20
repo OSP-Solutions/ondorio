@@ -40,6 +40,7 @@ export const NORMAL_RULES = [
   ["education", /\b(teach\w*|learn\w*|student\w*|lesson\w*|tutor\w*|quiz\w*|study|exam\w*|homework|explain)\b/i],
   ["data", /\b(csv|spreadsheet|excel|dataset|rows|columns|sql|json|extract (the )?data|clean(ing)? (the )?data)\b/i],
   ["support", /\b(customer (support|service|reply)|ticket\w*|complaint\w*|helpdesk|reply to (the )?(customer|client|user))\b/i],
+  ["design", /\b(logo|mockup\w*|wireframe\w*)\b/i], // visual artefacts win over the "landing page" marketing keyword
   ["marketing", /\b(marketing|campaign\w*|brand\w*|advert\w*|promo\w*|seo|landing page|newsletter|social media|outreach|partnership\w*|prospect\w*|leads?|lead gen\w*|pitch\w*|proposal\w*|sales|deal|investor\w*|b2b|go.to.market|cold (email|call)\w*)\b/i],
   ["design", /\b(design\w*|logo|mockup\w*|wireframe\w*|naming|brand name|ui|ux)\b/i],
   ["operations", /\b(process\w*|policy|policies|procedure\w*|meeting\w*|sop|workflow\w*|compliance|onboarding|vendor\w*|procurement)\b/i],
@@ -82,12 +83,36 @@ function gitEvidence(cwd, startMs, endMs) {
 }
 
 // Did the work stick? Same definitions as the live `settle`: survived_7d = still reachable from HEAD or the default branch and not
-// reverted; rewritten = share of the lines it added that later commits deleted within 14 days. Anything git cannot show (a squash-merge,
+// reverted; rewritten = share of the lines it added that git blame no longer attributes to it two weeks on (falling back to counting later deletions when blame cannot answer). Anything git cannot show (a squash-merge,
 // an unmerged branch, work under a week old) is left out: "unknown" is never reported as a failure. Commit ids stay on this machine.
 const DAY_S = 86400;
 function defaultRef(cwd) {
   for (const r of ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]) if (git(cwd, ["rev-parse", "--verify", "-q", r]) !== null) return r;
   return null;
+}
+// How much of what the session added was still attributed to it when the change was two weeks old (git blame at that snapshot).
+// Deletions alone overstate a rewrite in files that other people keep editing: they count every removed line, not only the session's.
+// Returns the share of added lines no longer attributed to the session's commits, or null when blame cannot answer (so the caller falls back).
+function blameLoss(cwd, shas, times, ref) {
+  const snap = git(cwd, ["rev-list", "-1", `--before=@${Math.max(...times) + 14 * DAY_S}`, ref]);
+  if (!snap) return null;
+  const mine = new Set(shas.map((s) => s.toLowerCase()));
+  const perFile = new Map(); let added = 0;
+  for (const sha of shas) {
+    for (const l of (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean)) {
+      const c = l.split("\t");
+      if (/^\d+$/.test(c[0])) { added += Number(c[0]); perFile.set(c[2], true); }
+    }
+  }
+  if (!added || perFile.size > 60) return null;
+  let kept = 0;
+  for (const f of perFile.keys()) {
+    let out;
+    try { out = execFileSync("git", ["-C", cwd, "blame", "--porcelain", "-w", "-M", snap, "--", f], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000, maxBuffer: 64 << 20 }); }
+    catch { if (git(cwd, ["cat-file", "-e", `${snap}:${f}`]) === null) continue; return null; } // file gone at the snapshot: nothing kept; any other failure: unknown
+    for (const m of out.matchAll(/^([0-9a-f]{40}) \d+ \d+ (\d+)$/gm)) if (mine.has(m[1])) kept += Number(m[2]);
+  }
+  return Math.max(0, Math.min(1, Math.round((1 - kept / added) * 1000) / 1000));
 }
 function addedDeleted(cwd, sha, ref, t) {
   const added = (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean).map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
@@ -111,9 +136,13 @@ export function survivalEvidence(cwd, shas, { now = Date.now() } = {}) {
   else if (where.every(Boolean)) out.survived_7d = true;
   else return out;
   if (out.survived_7d && nowS - newest >= 14 * DAY_S) {
-    let added = 0, deleted = 0;
-    shas.slice(0, 10).forEach((sha, i) => { const r = addedDeleted(cwd, sha, where[i], times[i]); added += r.added; deleted += r.deleted; });
-    if (added) out.rewritten = Math.min(1, Math.round((deleted / added) * 1000) / 1000);
+    const lost = where.every((w) => w === where[0]) ? blameLoss(cwd, shas, times, where[0]) : null;
+    if (lost !== null) out.rewritten = lost;
+    else {
+      let added = 0, deleted = 0;
+      shas.slice(0, 10).forEach((sha, i) => { const r = addedDeleted(cwd, sha, where[i], times[i]); added += r.added; deleted += r.deleted; });
+      if (added) out.rewritten = Math.min(1, Math.round((deleted / added) * 1000) / 1000);
+    }
   }
   return out;
 }

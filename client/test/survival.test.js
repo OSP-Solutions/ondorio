@@ -30,6 +30,14 @@ test("work that is still there a week later survives; a heavy rewrite within two
   assert.deepEqual(survivalEvidence(b.dir, [sha], { now: NOW }), { survived_7d: true });
 });
 
+test("a busy file does not make small, intact work look rewritten (blame, not deletions)", () => {
+  const r = repo();
+  r.commit("a.txt", Array.from({ length: 20 }, (_, i) => `base ${i}`), 30);
+  const sha = r.commit("a.txt", [...Array.from({ length: 20 }, (_, i) => `base ${i}`), ...ten], 20); // the session adds ten lines
+  r.commit("a.txt", [...ten], 15); // someone later removes all twenty base lines (more deletions than the session added)
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), { survived_7d: true, rewritten: 0 });
+});
+
 test("work under a week old, or missing from this clone, reports nothing", () => {
   const r = repo(); const sha = r.commit("a.txt", ten, 3);
   assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), {});

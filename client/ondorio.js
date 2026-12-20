@@ -264,7 +264,28 @@ function revertExists(r, sha) {
   return (git(["log", "--format=%H", "--grep=This reverts commit " + sha, "HEAD"], r) || "") !== "";
 }
 
+// Share of the lines this commit added that git blame no longer attributes to it two weeks on. Deleted-line counting (below) is the
+// fallback: it overstates rewriting in files other people keep editing, so blame is tried first.
+function blameShare(r, sha, t) {
+  const snap = git(["rev-list", "-1", `--before=@${t + 14 * DAY}`, "HEAD"], r);
+  if (!snap) return null;
+  const added = (git(["show", "--numstat", "--format=", sha], r) || "").split("\n").filter(Boolean).map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
+  const total = added.reduce((n, c) => n + Number(c[0]), 0);
+  if (!total || added.length > 60) return null;
+  let kept = 0;
+  for (const c of added) {
+    let o;
+    try { o = execFileSync("git", ["-C", r, "blame", "--porcelain", "-w", "-M", snap, "--", c[2]], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000, maxBuffer: 64 << 20 }); }
+    catch { if (git(["cat-file", "-e", `${snap}:${c[2]}`], r) === null) continue; return null; }
+    for (const m of o.matchAll(/^([0-9a-f]{40}) \d+ \d+ (\d+)$/gm)) if (m[1] === sha.toLowerCase()) kept += Number(m[2]);
+  }
+  return Math.max(0, Math.min(1, Math.round((1 - kept / total) * 1000) / 1000));
+}
+
 function rewrittenShare(r, sha) {
+  const t0 = Number(git(["log", "-1", "--format=%ct", sha], r));
+  const b = t0 ? blameShare(r, sha, t0) : null;
+  if (b !== null) return b;
   const added = (git(["show", "--numstat", "--format=", sha], r) || "").split("\n").filter(Boolean)
     .map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
   const total = added.reduce((s, c) => s + Number(c[0]), 0);
@@ -433,7 +454,7 @@ async function init(flags) {
     const codexCfg = path.join(os.homedir(), ".codex", "config.toml");
     if (fs.existsSync(codexCfg) && !/\[mcp_servers\.ondorio\]/.test(fs.readFileSync(codexCfg, "utf8")))
       out(`\nCodex detected. Codex does not read .mcp.json: add this to ~/.codex/config.toml, then restart Codex:\n\n[mcp_servers.ondorio]\ncommand = "npx"\nargs = ["-y", "ondorio", "mcp"]`);
-    if (!flags.hooks) out("Tip: add --hooks to settle receipts automatically at session start (Claude Code).");
+    if (!flags.hooks) out("Recommended for Claude Code: npx ondorio init --hooks (settles earlier receipts at every session start, so outcomes arrive without you doing anything).");
   } else out("\nOndorio removed. Pending receipts in .ondorio/ were left in place.");
 }
 
@@ -485,6 +506,19 @@ async function mcp() {
   }
 }
 
+// ---------- me ----------
+async function me(asJson) {
+  const d = await device();
+  const m = await http("GET", "/v1/me", null, d.key);
+  if (asJson) return out(JSON.stringify(m, null, 2));
+  const r = m.receipts || {};
+  out(`Your device ${m.device_id} (registered ${m.registered}, weight ${Math.round((m.weight || 0) * 100)}%)`);
+  out(`Receipts: ${r.total} (${r.live} live, ${r.imported} imported, ${r.set_aside} set aside); ${r.with_outcome} with an outcome`);
+  out(`\nMost recent ${m.recent?.length || 0}: ${m.recent_that_count || 0} count toward results`);
+  for (const x of m.recent || []) out(`  ${x.counts ? "counts " : "no     "} ${x.recorded} ${x.variant}/${x.task_type} ${x.model}${x.imported ? " (imported)" : ""}\n          ${x.why}`);
+  out(`\n${m.note}`);
+}
+
 // ---------- CLI ----------
 const HELP = `ondorio <command>
   init [--hooks]      wire up MCP server + agent instructions (reversible)
@@ -496,6 +530,7 @@ const HELP = `ondorio <command>
   settle [--quiet]    verify pending receipts from git/CI and report
   import [--json] [--source=claude|codex|all | --chatgpt=<export.zip|folder|conversations.json>] [--since=YYYY-MM-DD] [--exclude=<text>] [--no-history] [--contribute [--all] [--yes] [--include-other]]
                       local report on your past Claude Code and Codex sessions (nothing is sent); --contribute shows the anonymous cards and asks first; --all sends everything in batches
+  me [--json]         what happened to your own receipts: which count toward results and why not
   mcp                 run as stdio MCP server
 env: ONDORIO_API, ONDORIO_KEY, ONDORIO_MODE=off|cards, ONDORIO_NO_USAGE=1 (do not read token counts from the local Claude Code log)`;
 
@@ -511,6 +546,7 @@ async function main() {
     case "receipt": { let s = ""; for await (const c of process.stdin) s += c; return out(JSON.stringify(await makeReceipt(JSON.parse(s)))); }
     case "settle": { try { const r = await settle(); if (!flags.quiet || r.settled) out(JSON.stringify(r)); } catch (e) { if (!flags.quiet) throw e; } return; }
     case "classify": { const n = (k) => (opt(k) !== undefined && /^\d+$/.test(opt(k)) ? Number(opt(k)) : undefined); return out(JSON.stringify(await classify({ text: args.join(" "), files_changed: n("files"), lines_changed: n("lines"), input_tokens: n("input-tokens") }), null, 2)); }
+    case "me": return me(rest.includes("--json"));
     case "mcp": return mcp();
     case "import": { const { run } = await import("./import.js"); process.exitCode = await run({ opt, rest, out, deps: { device, http, api: API } }); return; }
     default: out(HELP); process.exitCode = cmd ? 1 : 0;

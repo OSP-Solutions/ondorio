@@ -11,7 +11,7 @@ import (
 // that has not reached that minimum.
 func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	cacheable(w)
-	var receipts, live, imported, verified, contributors, taskTypes int
+	var receipts, live, imported, verified, contributors, taskTypes, weighted int
 	q := func(dst *int, sql string) { s.st.db.QueryRow(sql).Scan(dst) }
 	q(&receipts, `SELECT COUNT(*) FROM receipt WHERE status='ok'`)
 	q(&live, `SELECT COUNT(*) FROM receipt WHERE status='ok' AND imported=0`)
@@ -20,6 +20,8 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	q(&contributors, `SELECT COUNT(DISTINCT device_id) FROM receipt WHERE status='ok'`)
 	q(&taskTypes, `SELECT COUNT(*) FROM (SELECT 1 FROM receipt WHERE status='ok' GROUP BY variant, task_type)`)
 
+	// receipts that carry weight in results: reported live with a known outcome, or backed by a client-checked (git) outcome
+	q(&weighted, `SELECT COUNT(*) FROM receipt r WHERE r.status='ok' AND ((r.imported=0 AND r.self_outcome<>'unknown') OR EXISTS(SELECT 1 FROM outcome o WHERE o.receipt_id=r.id AND o.source='client'))`)
 	tasks, _ := s.publishedCells()
 	var groups []group
 	for _, vi := range variantInfos {
@@ -34,8 +36,25 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = append(groups, g)
 	}
-	intro := fmt.Sprintf("%d receipts from %d contributors so far: %d reported live and %d imported from past sessions (imported history carries no weight until git evidence confirms it). %d have an outcome checked from git. %d of %d task types with receipts have enough independent contributors to show results.",
-		receipts, contributors, live, imported, verified, len(tasks), taskTypes)
+	published := map[string]bool{}
+	for _, c := range tasks {
+		published[c.Variant+"/"+c.Task] = true
+	}
+	g := group{Title: "Closest to a result", Desc: fmt.Sprintf("Task types still short of the %d independent contributors a result needs. Contributors are counted as the smaller of distinct devices and distinct repositories.", s.cfg.MinN)}
+	for _, c := range s.st.cellProgress() {
+		if len(g.Links) >= 6 {
+			break
+		}
+		if published[c.Variant+"/"+c.Task] || c.Contributors >= s.cfg.MinN {
+			continue
+		}
+		g.Links = append(g.Links, link{Label: fmt.Sprintf("%s: %s (%d of %d contributors)", modeLabel(c.Variant), humanize(c.Task), c.Contributors, s.cfg.MinN)})
+	}
+	if len(g.Links) > 0 {
+		groups = append(groups, g)
+	}
+	intro := fmt.Sprintf("%d receipts carry weight today (reported live with a known outcome, or confirmed by git evidence), out of %d recorded from %d contributors. %d were reported live and %d imported from past sessions (imported history carries no weight until git evidence confirms it); %d have an outcome checked from git. %d of %d task types with receipts have enough independent contributors to show results.",
+		weighted, receipts, contributors, live, imported, verified, len(tasks), taskTypes)
 	crumbs := []crumb{{"Ondorio", "/"}, {"State of the data", "/state"}}
 	p := &page{
 		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups,

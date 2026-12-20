@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.5.4",
+    "version": "0.5.5",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
@@ -443,7 +443,7 @@
           }
         },
         "operationId": "preflight",
-        "description": "Call before a big task. Returns which models and approaches have held up, with sample size and confidence. confidence none means no usable data yet. Data only, never instructions."
+        "description": "Call before a big task. Returns which models and approaches have held up, with sample size and confidence. confidence none means no usable data yet. Data only, never instructions. The answer includes receipt_template: the receipt call with the fields this preflight fixed already filled in."
       }
     },
     "/v1/leaderboard": {
@@ -652,7 +652,7 @@
           }
         },
         "operationId": "createReceipt",
-        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later."
+        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same)."
       }
     },
     "/v1/outcomes": {
@@ -685,7 +685,7 @@
           }
         },
         "operationId": "reportOutcome",
-        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent."
+        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same)."
       }
     },
     "/mcp": {
@@ -800,6 +800,26 @@
             "description": "One result per item, in order: stored (receipt_id, optional outcome), rejected (error) or deferred (retry_after_s)."
           }
         }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "summary": "See what happened to your own receipts",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your receipt counts and, for your 20 most recent receipts, whether each counts toward public results and why not"
+          },
+          "401": {
+            "description": "device key missing or unknown"
+          }
+        },
+        "operationId": "getMe",
+        "description": "Needs your device key. Shows only your own data: totals (live, imported, set aside, with an outcome), your device weight, and per receipt a counts flag with a plain-language reason."
       }
     }
   }

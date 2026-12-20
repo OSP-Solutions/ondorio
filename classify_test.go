@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -208,5 +209,28 @@ func TestReceiptWithoutVariantInfersCode(t *testing.T) {
 	msg, _ := m["error"].(string)
 	if code != 400 || !strings.Contains(msg, `"variant":"code"`) {
 		t.Fatalf("explicit wrong variant should say what to send: %d %q", code, msg)
+	}
+}
+
+// The importer classifies first prompts with its own coarse keyword rules (client/import.js). testdata/classify-parity.json is the
+// shared set of sentences: here the server must get every one right, and client/test/parity.test.js checks that the importer
+// either agrees or says "unclassified", and never contradicts.
+func TestClassifierParityFixture(t *testing.T) {
+	ts, _ := testServer(t, 1)
+	defer ts.Close()
+	b, err := os.ReadFile("testdata/classify-parity.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Text, Variant, Task string }
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		body, _ := json.Marshal(map[string]string{"text": c.Text})
+		m := classify(t, ts.URL, string(body))
+		if m["variant"] != c.Variant || m["task_type"] != c.Task {
+			t.Errorf("%q: server says %v/%v, fixture says %s/%s", c.Text, m["variant"], m["task_type"], c.Variant, c.Task)
+		}
 	}
 }

@@ -93,10 +93,30 @@ func median(v []float64) float64 {
 	return (v[n/2-1] + v[n/2]) / 2
 }
 
+// A contributor count is the smaller of "distinct repos" and "distinct devices". One device reporting from many repos is still one
+// contributor; one repo reported by many devices is still one repo. Either way it cannot be inflated by splitting.
+func independentCount(repos, devices int) int {
+	if repos < devices {
+		return repos
+	}
+	return devices
+}
+
+func (m *acc) contributors() int { return independentCount(len(m.indep), len(m.devs)) }
+
+type pairSet struct{ repos, devs map[string]bool }
+
+func newPairSet() *pairSet { return &pairSet{map[string]bool{}, map[string]bool{}} }
+func (p *pairSet) add(repo, dev string) {
+	p.repos[repo], p.devs[dev] = true, true
+}
+func (p *pairSet) count() int { return independentCount(len(p.repos), len(p.devs)) }
+
 type acc struct {
 	n, nv            int
 	wsum, ssum       float64
-	indep            map[string]bool
+	indep            map[string]bool // repos (or devices without a repo) that reported
+	devs             map[string]bool // devices that reported
 	contrib          map[string]float64
 	costs, durs      []float64
 	edits            []float64
@@ -107,7 +127,7 @@ type acc struct {
 
 func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (float64, bool)) Agg {
 	models := map[string]*acc{}
-	tagInd := map[bool]map[string]map[string]bool{true: {}, false: {}}
+	tagInd := map[bool]map[string]*pairSet{true: {}, false: {}}
 	a := Agg{Receipts: len(rows)}
 	for i := range rows {
 		r := &rows[i]
@@ -115,10 +135,11 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 		baseW := w // tag eligibility uses the evidence quality, not the contributor's reputation
 		rw, counts := rep(r.dev)
 		w *= rw
-		m := models[r.model]
+		mname := canonModel(r.model) // spellings of one model id are one model
+		m := models[mname]
 		if m == nil {
-			m = &acc{indep: map[string]bool{}, contrib: map[string]float64{}}
-			models[r.model] = m
+			m = &acc{indep: map[string]bool{}, devs: map[string]bool{}, contrib: map[string]float64{}}
+			models[mname] = m
 		}
 		m.n++
 		if ver {
@@ -142,6 +163,7 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 		fresh := r.derived != "ondorio" && baseW > 0
 		if counts && fresh {
 			m.indep[r.indep] = true
+			m.devs[r.dev] = true
 		}
 		if r.cost > 0 {
 			m.costs = append(m.costs, r.cost)
@@ -165,14 +187,14 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 			}
 			for _, t := range tags {
 				if tagInd[ok][t] == nil {
-					tagInd[ok][t] = map[string]bool{}
+					tagInd[ok][t] = newPairSet()
 				}
-				tagInd[ok][t][r.indep] = true
+				tagInd[ok][t].add(r.indep, r.dev)
 			}
 		}
 	}
 	for name, m := range models {
-		if len(m.indep) < minN {
+		if m.contributors() < minN {
 			continue
 		}
 		if m.wsum <= 0 {
@@ -180,7 +202,7 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 		}
 		p := m.ssum / m.wsum
 		lo, hi := wilson(p, m.wsum)
-		row := ModelRow{Model: name, Success: r3(p), CILo: r3(lo), CIHi: r3(hi), N: m.n, NVerified: m.nv, NIndependent: len(m.indep)}
+		row := ModelRow{Model: name, Success: r3(p), CILo: r3(lo), CIHi: r3(hi), N: m.n, NVerified: m.nv, NIndependent: m.contributors()}
 		row.AsOf = time.Unix(m.newest, 0).UTC().Format("2006-01-02")
 		row.MedianAgeD = int(median(m.ages))
 		if len(m.costs) > 0 {
@@ -216,14 +238,14 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 	return a
 }
 
-func topTags(src map[string]map[string]bool, desc map[string]string, minN int) []TagRow {
+func topTags(src map[string]*pairSet, desc map[string]string, minN int) []TagRow {
 	var out []TagRow
 	for t, set := range src {
 		d, known := desc[t]
-		if !known || len(set) < minN {
+		if !known || set.count() < minN {
 			continue
 		}
-		out = append(out, TagRow{Tag: t, Desc: d, N: len(set)})
+		out = append(out, TagRow{Tag: t, Desc: d, N: set.count()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].N != out[j].N {

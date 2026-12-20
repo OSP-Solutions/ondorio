@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStatePage(t *testing.T) {
@@ -13,7 +15,7 @@ func TestStatePage(t *testing.T) {
 	defer ts.Close()
 	ts.Config.Handler = s.routes(testSite())
 	code, body, _ := get(t, ts.URL+"/state", googlebot)
-	if code != 200 || !strings.Contains(body, "State of the data") || !strings.Contains(body, "0 receipts from 0 contributors") ||
+	if code != 200 || !strings.Contains(body, "State of the data") || !strings.Contains(body, "out of 0 recorded from 0 contributors") ||
 		!strings.Contains(body, "no task type has results yet") || !strings.Contains(body, `rel="canonical" href="https://ondorio.com/state"`) {
 		t.Fatalf("empty state page: %d\n%s", code, body[:min(len(body), 1200)])
 	}
@@ -138,7 +140,7 @@ func TestMCPTolerantInputAndClearErrors(t *testing.T) {
 	}
 	var model string
 	s.st.db.QueryRow(`SELECT model FROM receipt LIMIT 1`).Scan(&model)
-	if model != "claude-sonnet-5.5" {
+	if model != "claude-sonnet-5-5" {
 		t.Fatalf("model not normalised: %q", model)
 	}
 	if p := call1("ondorio_preflight", `{"task_type":"Bugfix","colour":"red"}`); p["_isError"] == true || p["ignored_fields"] == nil {
@@ -183,5 +185,147 @@ func TestMCPRejectReasonsMergeIntoSameCounters(t *testing.T) {
 	}
 	if sum("mcp:reject:ondorio_receipt:bad_enum") != 2 || sum("mcp:reject:ondorio_receipt:bad_json") != 1 {
 		t.Fatal("reason split wrong")
+	}
+}
+
+func TestMCPProbesInstructionsAndReceiptTemplate(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	rpc := func(body string) map[string]any { _, m := post(t, ts.URL+"/mcp", "", body); return m }
+	for _, meth := range []string{"resources/list", "resources/templates/list", "prompts/list", "logging/setLevel"} {
+		m := rpc(`{"jsonrpc":"2.0","id":1,"method":"` + meth + `"}`)
+		if m["error"] != nil || m["result"] == nil {
+			t.Errorf("%s should answer, got %v", meth, m)
+		}
+	}
+	if m := rpc(`{"jsonrpc":"2.0","id":1,"method":"nonsense/x"}`); m["error"] == nil {
+		t.Error("an unknown method must still be an error")
+	}
+	init := rpc(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`)["result"].(map[string]any)
+	if ins, _ := init["instructions"].(string); !strings.Contains(ins, "ondorio_preflight") || !strings.Contains(ins, "ondorio_receipt") {
+		t.Errorf("initialize instructions: %v", init["instructions"])
+	}
+	m := rpc(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ondorio_preflight","arguments":{"task_type":"bugfix","stack":["go"]}}}`)
+	var out map[string]any
+	json.Unmarshal([]byte(m["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)), &out)
+	tpl, _ := out["receipt_template"].(map[string]any)
+	args, _ := tpl["arguments"].(map[string]any)
+	if tpl["tool"] != "ondorio_receipt" || args["task_type"] != "bugfix" || args["variant"] != "code" {
+		t.Fatalf("receipt_template: %v", out["receipt_template"])
+	}
+	// REST preflight carries it too
+	_, r := call(t, "GET", ts.URL+"/v1/preflight?task_type=bugfix", "", "")
+	if r["receipt_template"] == nil {
+		t.Error("REST preflight missing receipt_template")
+	}
+	s.rec.flush()
+	var n int
+	s.st.db.QueryRow(`SELECT COALESCE(SUM(requests),0) FROM tr_path WHERE path IN ('mcp:resources/list','mcp:prompts/list') AND outcome='2xx'`).Scan(&n)
+	if n != 2 {
+		t.Errorf("probe counters: %d", n)
+	}
+}
+
+func TestContributorsAreMinOfReposAndDevices(t *testing.T) {
+	if independentCount(5, 1) != 1 || independentCount(1, 5) != 1 || independentCount(3, 4) != 3 {
+		t.Fatal("independentCount must be the smaller")
+	}
+	rep := func(string) (float64, bool) { return 1, true }
+	yes := true
+	mk := func(dev, repo string) recRow {
+		return recRow{dev: dev, indep: repo, model: "m1", self: "success", committed: &yes, surv: &yes, client: true}
+	}
+	// one device, three repos: one contributor
+	rows := []recRow{mk("d1", "r1"), mk("d1", "r2"), mk("d1", "r3")}
+	if a := aggregate(rows, 2, "code", rep); len(a.Models) != 0 {
+		t.Fatalf("one device across repos must not clear min 2: %v", a.Models)
+	}
+	// two devices, two repos: two contributors
+	if a := aggregate([]recRow{mk("d1", "r1"), mk("d2", "r2")}, 2, "code", rep); len(a.Models) != 1 || a.Models[0].NIndependent != 2 {
+		t.Fatalf("two devices and repos should clear: %v", a.Models)
+	}
+	// two devices on the same repo: one contributor
+	if a := aggregate([]recRow{mk("d1", "r1"), mk("d2", "r1")}, 2, "code", rep); len(a.Models) != 0 {
+		t.Fatalf("one repo is one contributor: %v", a.Models)
+	}
+}
+
+func TestModelSpellingsMerge(t *testing.T) {
+	for in, want := range map[string]string{"Claude Sonnet 5.5": "claude-sonnet-5-5", "claude-sonnet-5.5": "claude-sonnet-5-5", "gpt-5.6": "gpt-5-6", "gpt-5-latest": "gpt-5", "llama3.1:8b": "llama3-1:8b"} {
+		if got := canonModel(in); got != want {
+			t.Errorf("canonModel(%q)=%q want %q", in, got, want)
+		}
+	}
+	rep := func(string) (float64, bool) { return 1, true }
+	yes := true
+	rows := []recRow{{dev: "d1", indep: "r1", model: "claude-sonnet-5.5", self: "success", committed: &yes, surv: &yes, client: true}, {dev: "d2", indep: "r2", model: "claude-sonnet-5-5", self: "success", committed: &yes, surv: &yes, client: true}}
+	if a := aggregate(rows, 2, "code", rep); len(a.Models) != 1 || a.Models[0].N != 2 {
+		t.Fatalf("spellings should merge into one model: %v", a.Models)
+	}
+}
+
+func TestMeShowsOwnDataAndWhy(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	if code, _ := call(t, "GET", ts.URL+"/v1/me", "", ""); code != 401 {
+		t.Fatalf("/v1/me needs a key: %d", code)
+	}
+	key := register(t, ts.URL)
+	post1 := func(self string) {
+		call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"`+self+`"}`)
+	}
+	post1("success")
+	post1("unknown")
+	code, m := call(t, "GET", ts.URL+"/v1/me", key, "")
+	if code != 200 || m["kind"] != "ondorio.me" {
+		t.Fatalf("me: %d %v", code, m)
+	}
+	rc := m["receipts"].(map[string]any)
+	if rc["total"].(float64) != 2 || rc["live"].(float64) != 2 {
+		t.Fatalf("receipt counts: %v", rc)
+	}
+	recent := m["recent"].([]any)
+	why := map[string]string{}
+	for _, r := range recent {
+		r := r.(map[string]any)
+		why[r["self_outcome"].(string)] = r["why"].(string)
+	}
+	if !strings.Contains(why["success"], "reduced weight") || !strings.Contains(why["unknown"], "unknown") {
+		t.Fatalf("why: %v", why)
+	}
+	// another device's data never appears
+	k2 := register(t, ts.URL)
+	_, m2 := call(t, "GET", ts.URL+"/v1/me", k2, "")
+	if m2["receipts"].(map[string]any)["total"].(float64) != 0 {
+		t.Fatalf("leak across devices: %v", m2)
+	}
+	_ = s
+}
+
+func TestStateLeadsWithWeightedCountsAndShowsProgress(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	ts.Config.Handler = s.routes(testSite())
+	key := register(t, ts.URL)
+	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success"}`)
+	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"refactor","model":"model-a","harness":"h-one","self_outcome":"unknown"}`)
+	_, body, _ := get(t, ts.URL+"/state", googlebot)
+	if !strings.Contains(body, "1 receipts carry weight today") || !strings.Contains(body, "out of 2 recorded") || !strings.Contains(body, "1 of 3 contributors") {
+		t.Fatalf("state page: %s", body[strings.Index(body, "<h1"):min(len(body), strings.Index(body, "<h1")+1500)])
+	}
+}
+
+func TestAdminMCPSummaryHasReasons(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	rpc := func(args string) {
+		post(t, ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ondorio_receipt","arguments":`+args+`}}`)
+	}
+	rpc(`{"task_type":"nonsense","model":"m1","harness":"h1","self_outcome":"success"}`)
+	rpc(`{"task_type":"bugfix","model":"m1","harness":"h1","self_outcome":"maybe"}`)
+	s.rec.flush()
+	rows := s.mcpSummary(window{start: 0, end: time.Now().Unix()/60 + 120}, url.Values{})
+	if len(rows) != 1 || rows[0]["name"] != "ondorio_receipt" || rows[0]["reject"].(int64) != 2 || rows[0]["reasons"].(map[string]int64)["bad_enum"] != 2 {
+		t.Fatalf("mcp summary: %v", rows)
 	}
 }

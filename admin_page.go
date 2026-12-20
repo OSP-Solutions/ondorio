@@ -122,9 +122,12 @@ function funnel(t, p){ const route = needle => { const r = (t.by_route || []).fi
     ["Receipts", p.totals.accepted, "all sources, by work date"], ["Outcomes", p.totals.outcomes, "all sources"]];
   const max = Math.max(1, ...steps.map(s => Math.sqrt(s[1])));
   return card("Funnel", h("div", { class: "funnel" }, steps.map((s, i) => h("div", { class: "fr" }, h("div", {}, s[0]), h("div", { class: "bar2", title: s[2] }, h("i", { css: { width: Math.max(1, Math.round(Math.sqrt(s[1]) * 100 / max)) + "%" } })), h("div", { class: "c" }, num(s[1]), h("small", {}, s[2]))))),
-    h("div", { class: "note" }, "Bars use a square-root scale so small steps stay visible. Preflights over MCP are inside MCP calls; the server cannot tell the tools apart there.")); }
+    h("div", { class: "note" }, "Bars use a square-root scale so small steps stay visible. Preflights over MCP are inside MCP calls; the MCP card below splits them by tool.")); }
 const channelsCard = t => card("Where visitors come from", table([{ l: "Source", f: "source", k: 1 }, { l: "Human page views", f: "page_views", n: 1 }, { l: "Visitors", f: "visitors", n: 1 }, { l: "Bots / agents", f: "other_views", n: 1 }], t.channels,
   "Nothing tagged yet. Share links as https://ondorio.com/?ref=hn (any short tag); referring sites show up as via:host automatically."));
+const mcpCard = t => card("MCP: what agents do", table([{ l: "Method or tool", f: "name", k: 1 }, { l: "Worked", f: "ok", n: 1 }, { l: "Rejected", f: "reject", n: 1 },
+  { l: "Why rejected", r: r => Object.entries(r.reasons || {}).map(e => e[0] + " " + e[1]).join(", ") || "-" }], t.mcp || [], "No MCP traffic in this window yet."),
+  h("div", { class: "note" }, "Tools list and initialize are handshakes; tools/call rows are real use. Reasons are fixed categories (unknown_field, bad_enum, bad_format, bad_json, rate_limit, auth, validation); calls made before reasons were recorded show no reason."));
 async function renderOverview(){ clearInterval(timer); let t, p;
   try { [t, p] = await Promise.all([api("/admin/api/traffic", trafficQuery()), api("/admin/api/product", productQuery())]); } catch(e){ return fail(e); }
   const m = t.totals.metrics, pt = p.totals, daily = {}; for(const r of p.daily){ if(!st.variant || r.variant === st.variant) (daily[r.day] = daily[r.day] || { t: r.day + "T00:00", receipts: 0 }).receipts += r.receipts; }
@@ -137,6 +140,7 @@ async function renderOverview(){ clearInterval(timer); let t, p;
       kp("Outcome rate", ratio(pt.receipts_with_outcome, pt.receipts), num(pt.receipts_with_outcome) + " settled - " + num(pt.unknown_outcome) + " unknown"),
       kp("Contributors", num(pt.devices), "need " + need + " independent per result - " + num(pt.all_devices) + " registered")),
     sec("Funnel and channels"), h("div", { class: "grid two" }, funnel(t, p), channelsCard(t)),
+    sec("MCP", "tool calls and why they were rejected"), mcpCard(t),
     sec("Code and Normal side by side", "same measures for both modes"), card(null, modeTable(p)),
     sec("Readiness", "what is closest to a public result"), readiness(p),
     sec("Activity over time"), h("div", { class: "grid two" },

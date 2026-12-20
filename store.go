@@ -281,7 +281,7 @@ type combo struct{ Task, Stack string }
 // combos lists task/stack pairs with at least minN receipts, for sitemap pages.
 func (s *Store) combos(minN int) []combo {
 	rs, err := s.db.Query(`SELECT r.task_type, s.token FROM receipt r JOIN receipt_stack s ON s.receipt_id=r.id
-		GROUP BY r.task_type, s.token HAVING COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id))>=? LIMIT 2000`, minN)
+		GROUP BY r.task_type, s.token HAVING MIN(COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id)), COUNT(DISTINCT r.device_id))>=? LIMIT 2000`, minN)
 	if err != nil {
 		return nil
 	}
@@ -307,7 +307,7 @@ func (s *Store) categories(minN int) (tasks, subs []catCount) {
 		}
 		rs, err := s.db.Query(`SELECT r.variant, r.task_type, `+col+` FROM receipt r `+
 			`WHERE r.status='ok' AND `+map[bool]string{true: "r.subtype != ''", false: "1=1"}[sub]+` GROUP BY `+group+
-			` HAVING COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id))>=? LIMIT 2000`, minN)
+			` HAVING MIN(COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id)), COUNT(DISTINCT r.device_id))>=? LIMIT 2000`, minN)
 		if err != nil {
 			return nil
 		}
