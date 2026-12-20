@@ -41,7 +41,7 @@ const cardSchema = `{"type":"object","description":"A task card: enums and numbe
 "approach_note":{"type":"string","maxLength":280,"description":"optional free note, stored but never shown to other agents; no secrets or code"},
 "self_outcome":{"enum":["success","partial","fail","unknown"],"description":"your own judgement of how it went; unknown = no evidence either way and carries no weight"},"occurred_at":{"type":"string","description":"optional RFC 3339 time the work happened, for importing past sessions (at most 400 days back)"},
 "repo_hash":{"type":"string","description":"optional hex digest identifying the repository without revealing it (salted hash of the git remote)"},
-"device_key":{"type":"string","description":"your key from ondorio_register, if no Authorization header is configured"}},
+"device_key":{"type":"string","description":"your key from ondorio_register or from an earlier ondorio_receipt response; omit it on your very first receipt and one is created and returned"}},
 "required":["task_type","model","harness","self_outcome"],"additionalProperties":false}`
 
 const outcomeSchema = `{"type":"object","description":"What happened to an earlier receipt. Send at least one signal and only what you actually observed.","properties":{
@@ -76,7 +76,7 @@ func ann(title string, readOnly, idempotent bool) map[string]any {
 var tools = []map[string]any{
 	{"name": "ondorio_preflight", "title": "Look up what worked", "annotations": ann("Look up what worked", true, true), "description": "Look up which models and approaches have tended to succeed on similar work. Call it before starting a task. Pass variant (code or normal), task_type, and as much of subtype/scope as you know; the answer says how specific the match was and how old the evidence is. Read-only; returns structured data only.", "inputSchema": json.RawMessage(preflightSchema)},
 	{"name": "ondorio_classify", "title": "Classify a task", "annotations": ann("Classify a task", true, true), "description": "Classify a one-sentence task description into mode (code or normal), task_type, subtype, scope buckets and suggested context, plus ready-to-use preflight parameters. Deterministic keyword matching; the text is not stored. Read-only.", "inputSchema": json.RawMessage(classifySchema)},
-	{"name": "ondorio_receipt", "title": "Record a finished task", "annotations": ann("Record a finished task", false, false), "description": "Record a finished task as a structured task card (enums and numbers only; never prompts, code or secrets). Needs a device key: pass device_key (from ondorio_register; keep it for later calls) or configure an Authorization header. Only task_type, model, harness and self_outcome are required; the more fields you send the more useful it is. Each call creates a new receipt. Returns a receipt_id: keep it and report the outcome later with ondorio_outcome.", "inputSchema": json.RawMessage(cardSchema)},
+	{"name": "ondorio_receipt", "title": "Record a finished task", "annotations": ann("Record a finished task", false, false), "description": "Record a finished task as a structured task card (enums and numbers only; never prompts, code or secrets). A device key is optional the first time: pass device_key (from ondorio_register) or configure an Authorization header, or send none and an anonymous device is created and its key returned in this response (keep it for later calls and outcomes). Only task_type, model, harness and self_outcome are required; the more fields you send the more useful it is. Each call creates a new receipt. Returns a receipt_id: keep it and report the outcome later with ondorio_outcome.", "inputSchema": json.RawMessage(cardSchema)},
 	{"name": "ondorio_outcome", "title": "Report what happened", "annotations": ann("Report what happened", false, true), "description": "Report what happened to an earlier receipt, days later if possible. normal mode: accepted (was the output used), edited (share changed by hand, 0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal; only report what you actually observed. Repeating a report with the same values is harmless.", "inputSchema": json.RawMessage(outcomeSchema)},
 	{"name": "ondorio_register", "title": "Get a device key", "annotations": ann("Get a device key", false, false), "description": "Create an anonymous device key used to attribute receipts. The key is shown once; store it and pass it as device_key. Each call creates a new key.", "inputSchema": json.RawMessage(emptySchema)},
 	{"name": "ondorio_taxonomy", "title": "List allowed values", "annotations": ann("List allowed values", true, true), "description": "List the allowed enum values, task types, subtypes and tags for task cards. Read-only; use it to fill the other tools correctly.", "inputSchema": json.RawMessage(emptySchema)},
@@ -215,7 +215,25 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if e := strictJSON(args, &a); e != nil {
 			return nil, e
 		}
-		dev, e := s.auth(firstNonEmpty(bearer(r), a.DeviceKey))
+		extra := map[string]any{}
+		key := firstNonEmpty(bearer(r), a.DeviceKey)
+		if key == "" {
+			// No key at all: make posting one call. Only a valid card creates a device, and creation shares the per-IP register limit.
+			if e := validateCard(&a.Card); e != nil {
+				return nil, e
+			}
+			if !s.newDv.allow(s.ip(r)) {
+				return nil, &apiErr{429, "rate limit exceeded: too many new devices from this address, call ondorio_register once and reuse the key"}
+			}
+			k, id, e := s.register()
+			if e != nil {
+				return nil, e
+			}
+			key = k
+			extra["device_key"], extra["device_id"] = k, id
+			extra["device_note"] = "No device key was sent, so an anonymous one was created for you. Store device_key and pass it (device_key argument or Authorization: Bearer) on every later call, so your receipts count as one contributor. It is shown once."
+		}
+		dev, e := s.auth(key)
 		if e != nil {
 			return nil, e
 		}
@@ -223,7 +241,9 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if e != nil {
 			return nil, e
 		}
-		return envelope("ondorio.receipt", map[string]any{"receipt_id": id, "next": "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."}), nil
+		extra["receipt_id"] = id
+		extra["next"] = "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."
+		return envelope("ondorio.receipt", extra), nil
 	case "ondorio_outcome":
 		var a struct {
 			OutcomeReq

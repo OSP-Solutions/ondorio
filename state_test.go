@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -70,5 +71,47 @@ func TestSitemapAndStateOnlyListRenderablePages(t *testing.T) {
 		if !strings.Contains(sm, "/code/refactor") {
 			t.Error("a page that renders must be in the sitemap")
 		}
+	}
+}
+
+func TestMCPReceiptWithoutKeyAutoRegisters(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	devices := func() int { var n int; s.st.db.QueryRow(`SELECT COUNT(*) FROM device`).Scan(&n); return n }
+	rcpt := func(args string) map[string]any {
+		_, m := post(t, ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ondorio_receipt","arguments":`+args+`}}`)
+		txt := m["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		var out map[string]any
+		json.Unmarshal([]byte(txt), &out)
+		out["_isError"] = m["result"].(map[string]any)["isError"]
+		return out
+	}
+	// an invalid card must not create a device
+	if r := rcpt(`{"task_type":"nonsense","model":"m1","harness":"h1","self_outcome":"success"}`); r["_isError"] != true || devices() != 0 {
+		t.Fatalf("invalid card: %v devices=%d", r, devices())
+	}
+	r := rcpt(`{"task_type":"bugfix","model":"model-a","harness":"mcp-client","self_outcome":"success"}`)
+	if r["_isError"] == true || devices() != 1 {
+		t.Fatalf("keyless receipt: %v devices=%d", r, devices())
+	}
+	key, _ := r["device_key"].(string)
+	if !strings.HasPrefix(key, "odk_") || r["receipt_id"] == nil || r["device_note"] == nil {
+		t.Fatalf("response should carry device_key, device_note and receipt_id: %v", r)
+	}
+	// reusing the returned key makes no new device
+	r2 := rcpt(`{"task_type":"bugfix","model":"model-a","harness":"mcp-client","self_outcome":"success","device_key":"` + key + `"}`)
+	if r2["_isError"] == true || devices() != 1 {
+		t.Fatalf("keyed receipt: %v devices=%d", r2, devices())
+	}
+	// the per-IP new-device limit (burst 5) still applies
+	s.newDv = newLimiter(10.0/3600, 5)
+	made := 0
+	for i := 0; i < 8; i++ {
+		if r := rcpt(`{"task_type":"bugfix","model":"model-b","harness":"mcp-client","self_outcome":"success"}`); r["_isError"] != true {
+			made++
+		}
+	}
+	if made > 5 {
+		t.Fatalf("auto-register ignored the per-IP device limit: %d", made)
 	}
 }

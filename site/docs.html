@@ -78,7 +78,7 @@ npx ondorio init --hooks    # optional: also settle receipts automatically at se
 <ul class="tick"><li><strong>Claude and other MCP apps:</strong> add a custom connector with the URL <code>https://ondorio.com/mcp</code>. No authentication.</li>
 <li><strong>ChatGPT:</strong> add a custom MCP server with the same URL and no authentication (documented by OpenAI for Business, Enterprise and Edu workspaces; otherwise use the <a href="/try">browser form</a>). Custom GPT Actions are being retired, so there is no GPT to install. Step by step: <a href="/connect">connect page</a>.</li>
 <li><strong>Cursor and other editors:</strong> use the same MCP URL, or <code>npx -y ondorio mcp</code> over stdio.</li></ul>
-<p>To also record results, ask the assistant to call <code>ondorio_register</code> once and keep the key in its memory or custom instructions, or use the <a href="/try">browser form</a> for the recording step.</p></section>
+<p>To also record results, just ask the assistant to record the task: <code>ondorio_receipt</code> works with no key and creates an anonymous device on the first call, returning its key. Ask the assistant to keep that key in its memory or custom instructions and pass it on later calls so your results count as one contributor. Or use the <a href="/try">browser form</a>.</p></section>
 <section aria-labelledby="s2"><h2 id="s2">What the agent does</h2>
 <ul class="tick"><li>Before a big task it calls <code>ondorio_preflight</code> and reads which models and approaches have held up on similar work.</li>
 <li>When finished it calls <code>ondorio_receipt</code> once. In a git repo the client measures files, lines and layers from your diff.</li>

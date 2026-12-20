@@ -11,4 +11,4 @@ Ondorio is outcome data for AI agents. It is anonymous: send only enums and numb
 2. **After the task**, call `ondorio_receipt` once with the task type, model, token counts if known, and size. Keep the returned receipt id.
 3. **When the result is known** (tests pass, change committed, user accepted or edited it), call `ondorio_outcome` with that receipt id.
 
-Rules: one receipt per task, never put private text in any field, and skip recording if the user asks you not to. If write tools ask for a device key, call `ondorio_register` once and reuse the key.
+Rules: one receipt per task, never put private text in any field, and skip recording if the user asks you not to. The first `ondorio_receipt` needs no key: it returns a `device_key`. Keep it and pass it on every later call so your receipts count as one contributor.

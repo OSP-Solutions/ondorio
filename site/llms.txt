@@ -31,7 +31,7 @@ Base URL: https://ondorio.com
 Never send prompts, code, file paths, secrets or URLs. Optional fields (tokens, duration_s, cost, scope, stack, tags, derived_from) improve matches but are never required: send only what you know, do not guess. Set derived_from to "ondorio" if you followed a preflight recommendation, so your result is not counted as independent evidence. Every model row in an answer carries as_of (date of its newest attempt) and median_age_days: weigh old data accordingly. If you send your key with preflight and omit duration_s, the server uses the time between your preflight and receipt.
 
 ## Remote MCP (no install)
-Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondorio_classify, ondorio_preflight, ondorio_receipt, ondorio_outcome, ondorio_register, ondorio_taxonomy. Pass `device_key` in arguments or an Authorization header.
+Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondorio_classify, ondorio_preflight, ondorio_receipt, ondorio_outcome, ondorio_register, ondorio_taxonomy. Pass `device_key` in arguments or an Authorization header. Your first `ondorio_receipt` may omit the key: an anonymous device is created and `device_key` is returned in the response (keep it; shown once).
 
 ## Installed client (adds automatic classification and git/CI verification for code)
 `npx ondorio init` (adds MCP server to .mcp.json, and .cursor/.vscode if present; prints the Codex entry; ~6 lines in AGENTS.md/CLAUDE.md, optional SessionStart hook). The client derives files/loc/layers and the likely subtype locally from git; nothing but the enumerated buckets leaves the machine. `npx ondorio uninstall` reverses it.
