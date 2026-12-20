@@ -8,40 +8,49 @@ Numbers in `[brackets]` are yours to fill: run `npx ondorio import --exclude=<wo
 
 ## 1. r/ClaudeAI (ask for users and contributors)
 
-**I could not read r/ClaudeAI's current rules** (my fetch tool is blocked from reddit.com), so this draft follows the conditions subs usually set for self-promotion and you must check it against the live rules first: open the sidebar and "Rules" on the sub, look for a self-promotion / "built with Claude" / project-showcase rule, a weekly or megathread for projects, a required flair, any limit on links or on posting your own tool more than once, and a minimum account age or karma. If the sub wants project posts in a megathread, post it there instead (same text, shorter). If you paste the rules here I will adjust the draft line by line.
+Written against the sub's 12 rules (read 2026-12-20). The one that decides the shape is **rule 7, "Showcase your project in a way that helps educate and inspire others"**: so the post teaches something first (how to check whether an agent's work actually held up, and where that goes wrong) and the ask for users and contributors comes second and stays modest. Rule by rule:
 
-How it follows the usual conditions: it says up front that you built it, it is free with no signup, it gives something usable in one minute that stands on its own, it asks for feedback and participation rather than votes, it has one product link plus the repo, and it states what the tool does not do yet.
+- **7 (showcase):** the method and its pitfalls are the content; the tool is how you try it.
+- **2 relevant / 3 constructive:** about Claude Code work, no jabs at anyone, no competitor comparison (rule 6 would demand evidence).
+- **9 flair:** pick the project/showcase flair the sub offers when you submit.
+- **10 upvotes:** no asks, no sharing the link to get votes.
+- **11 stay grounded:** no claims beyond what exists: it says plainly there is little shared data yet and that nothing ranks models.
+- **12 Reddit-compliant:** it discloses you built it; Reddit's own rules expect self-promotion to be a small share of your activity, so if this account mostly posts about Ondorio, comment on other people's threads first. Do not cross-post it the same day.
+- **4 megathreads:** this is not a performance or bug complaint, so a normal post is right. If a moderator removes it or points you to a projects thread, repost there; don't argue.
 
-**Flair:** the one for projects you built with or for Claude, if the sub has it.
-
-**Title:** I built a free tool that shows what actually worked for other people's Claude Code tasks, and I'm looking for people to try it and contribute
+**Title:** How I check whether Claude Code's work actually held up (git, not vibes), and a free tool to try it on your own history
 
 **Body:**
 
-I'm the developer of Ondorio, a free, open-source (MIT) service I built because I could not tell, for my own kind of work, which model or approach would hold up. Benchmarks use made-up tasks; I wanted outcomes from real ones.
+I wanted to know which model and which way of working gives me changes that are still there a week later, not just sessions that felt good. Here is the method, what it can and cannot tell you, and the free tool I built around it. Disclosure: I'm the developer.
 
-What it does, for Claude Code users:
+**The method (you can do this by hand)**
+1. Claude Code keeps session logs in `~/.claude/projects`. Each has a model, timestamps, token counts and the working directory.
+2. Ask git, in that directory, what happened around the session: did a commit land, is it still reachable from your main branch a week later, was it reverted, how much of what it added is still attributed to it two weeks on (`git blame` at that snapshot).
+3. Group by model and task type. Tiny cells are noise; show the n next to every figure.
 
-1. **Before a task**, your agent can ask what has held up on similar work (task type, stack, size).
-2. **Afterwards**, it records a small anonymous card: enums and numbers only. No prompts, no code, no file or repo names.
-3. **Days later**, the local client checks git: was it committed, is it still on your main branch a week on, was it rewritten. So results are checked against what happened, not only self-reported.
+**Pitfalls I hit**
+- *Counting deleted lines overstates rewriting* in busy files, because it counts every removed line, not only yours. Blame at a fixed snapshot is fairer.
+- *Squash-merges and unmerged branches* hide the original commit, so "unknown" must never be counted as "lost".
+- *Model and task are tangled*: you give the hard jobs to one model and the quick ones to another, so a table of "landed work by model" ranks your habits, not the models.
+- *"No commit" is not failure*: many good sessions end with an answer.
 
-I'm asking for two things, whichever you are up for:
+**The tool** (Ondorio, free, MIT): `npx ondorio import` does the above on your machine and prints a report. It sends nothing. Skip projects with `--exclude=<folder>`.
 
-- **Try it (1 minute, nothing is sent):** `npx ondorio import` reads the Claude Code logs you already have and prints a local report of which models landed work in your repos. It sends nothing. Skip projects with `--exclude=<folder>`.
-- **Contribute if you can:** add `--contribute` and it shows the exact anonymous cards first and asks before sending anything. Or run `npx ondorio init --hooks` in a project so future sessions report automatically. Everyone can see what happened to their own data with `npx ondorio me`, including which receipts count and why not.
+**If you want to help, and only if you're comfortable:** the point of the project is to combine many people's results by task type, which one person's history cannot do.
+- `--contribute` shows the exact anonymous cards first and asks before sending: enums and numbers only (task type, model, size buckets, rounded date, git-checked outcomes, a salted hash of the repo remote). No prompts, code, paths, repo names or commit messages.
+- A result is published only when at least 3 independent contributors report on one model, and imported history carries no weight until git evidence confirms it.
+- `npx ondorio me` shows what happened to your own data: which receipts count and why not.
 
-Honest state: it is new and there is almost no shared data yet, so most questions get "no data" instead of a guess. A result is only published when at least 3 independent contributors report on one model, and imported history carries no weight until git evidence confirms it. That is exactly why I'm asking: the numbers only become useful with more people.
+State of things: it's new and there is almost no shared data yet, so most questions get "no data" rather than a guess; https://ondorio.com/state shows the exact counts. I'd value feedback on three things: is any field in the card something you wouldn't send, what would make you run it, and are the task types (https://ondorio.com/taxonomy) sensible?
 
-What I'd most like feedback on: is anything in the card too revealing for you to be comfortable sending, what would make you actually run it, and is the classification of task types sensible (https://ondorio.com/taxonomy)?
-
-Repo (MIT): https://github.com/OSP-Solutions/ondorio · how trust works and its limits: https://ondorio.com/trust?ref=reddit-claudeai
+Repo: https://github.com/OSP-Solutions/ondorio · trust model and its limits: https://ondorio.com/trust?ref=reddit-claudeai
 
 **Replies to have ready**
-- "What exactly is sent?" The card shown by `--contribute` before anything leaves: task type, model, size buckets, rounded date, a salted hash of the git remote, and git-checked outcomes. Never prompts, paths, repo names, commit messages or code. https://ondorio.com/privacy
-- "Isn't this gameable?" Possible, but costly: 3 independent contributors minimum (the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, imported history has no weight without git evidence. https://ondorio.com/trust
-- "Show me the data." There is little yet; https://ondorio.com/state shows exact counts and how close each task type is to a result.
-- "Why npm / Node?" The client is zero-dependency Node; there is also a remote MCP URL and plain HTTP.
+- "What exactly is sent?" Only the card `--contribute` previews, after you say yes. https://ondorio.com/privacy
+- "Isn't this gameable?" Possible but costly: 3 independent contributors (the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, imported history has no weight without git evidence. https://ondorio.com/trust
+- "Show me the data." Little yet, and the post says so.
+- "Is this just an ad?" Say plainly: the method works without the tool, the tool is free and open, and you are asking for feedback.
 
 ---
 
