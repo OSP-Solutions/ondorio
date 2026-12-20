@@ -31,7 +31,7 @@ table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}th,td{t
 ul.tick{list-style:none;padding:0;margin:12px 0}ul.tick li{padding-left:26px;position:relative;margin:8px 0}ul.tick li:before{content:"✓";position:absolute;left:0;color:var(--acc)}
 ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px}
 details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointer;font-weight:600}details p{color:var(--mut);margin:9px 0 0}
-footer{padding:30px 0;border-top:1px solid var(--line);color:var(--mut);font-size:14px}footer a{margin-right:12px}.note,.m{font-size:13px;color:var(--mut)}
+footer{padding:30px 0;border-top:1px solid var(--line);color:var(--mut);font-size:14px}:not(pre)>code{overflow-wrap:anywhere}footer .w{display:flex;flex-wrap:wrap;gap:4px 0}footer a{margin-right:12px}footer .note{flex-basis:100%}.note,.m{font-size:13px;color:var(--mut)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 button.copy{position:absolute;top:8px;right:8px;background:var(--bg);color:var(--mut);border:1px solid var(--line);border-radius:7px;padding:3px 9px;font:12px system-ui;cursor:pointer}.cmd button.copy{position:static;margin-left:6px}
 button.copy:hover{color:var(--fg)}
@@ -43,7 +43,8 @@ button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-rad
 .msg{padding:9px 12px;border-radius:9px;border:1px solid var(--line);margin:8px 0}.msg.err{border-color:#e5484d}.msg.ok{border-color:var(--acc)}
 .step{counter-increment:s}.step h2:before{content:counter(s);display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:var(--acc);color:#04130d;font-size:.8em;margin-right:.55em}
 .path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--acc)}.path .card{height:100%}
-@media(max-width:560px){nav a{margin-left:10px}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}"""
+nav{display:flex;flex-wrap:wrap;gap:4px 0;justify-content:flex-end;min-width:0}
+@media(max-width:560px){nav{justify-content:flex-start}nav a{margin:0 12px 0 0}table{display:block;overflow-x:auto}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}"""
 
 NAV = [("/start", "Start"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
 FOOT = [("/", "Home"), ("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
@@ -186,8 +187,8 @@ curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;s
 
 <section aria-labelledby="faq-h"><h2 id="faq-h">Frequently asked questions</h2>{faq_html(HOME_FAQ)}</section>"""
 # fix the two cards that contain links (cards() escapes headings)
-home = home.replace("&lt;a href=&quot;/code-mode&quot;&gt;For coding agents&lt;/a&gt;", '<a href="/code-mode">For coding agents</a>') \
-           .replace("&lt;a href=&quot;/normal-mode&quot;&gt;For writing, research, analysis and more&lt;/a&gt;", '<a href="/normal-mode">For writing, research, analysis and more</a>')
+home = home.replace("<a href=&quot;/code-mode&quot;&gt;For coding agents&lt;/a&gt;", '<a href="/code-mode">For coding agents</a>') \
+           .replace("<a href=&quot;/normal-mode&quot;&gt;For writing, research, analysis and more&lt;/a&gt;", '<a href="/normal-mode">For writing, research, analysis and more</a>')
 pages["/"] = ("index.html", shell("/", "Ondorio: Which AI Model Actually Worked? Real Outcomes",
     "Ondorio is shared memory of real outcomes for AI agents: ask which model and approach held up on similar work before you start. Free, no install needed.",
     home, [ORG_LD, SITE_LD, APP_LD("Ondorio", ORIGIN + "/", "Shared memory of real outcomes for AI agents."), faq_ld(HOME_FAQ)]))

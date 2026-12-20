@@ -750,7 +750,8 @@ func (s *Server) hDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, envelope("ondorio.device", map[string]any{"device_key": key, "device_id": id,
-		"note": "Store the key privately; it is shown once and cannot be recovered."}))
+		"note": "Store the key privately; it is shown once and cannot be recovered.",
+		"next": "Send your first receipt: POST /v1/receipts with Authorization: Bearer <device_key> and the four required fields (task_type, model, harness, outcome). Not sure of the task_type? POST /v1/classify {\"text\":\"...\"}. Guide: https://ondorio.com/start"}))
 }
 
 func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {

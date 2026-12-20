@@ -337,6 +337,9 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("GET /.well-known/ondorio-keys.json", s.hKeys)
 	mux.HandleFunc("GET /.well-known/agent-card.json", hAgentCard)
 	mux.HandleFunc("GET /.well-known/agent.json", hAgentCard)
+	mux.HandleFunc("GET /contact", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/privacy", http.StatusFound)
+	})
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		http.Redirect(w, r, "/favicon.svg", http.StatusMovedPermanently)
