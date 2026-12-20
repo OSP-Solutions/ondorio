@@ -78,7 +78,44 @@ function gitEvidence(cwd, startMs, endMs) {
   const layers = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
   const scope = {};
   if (files.size) { scope.files = bucket(files.size, [1, 3, 10, 30], FILE_B); scope.loc = bucket(loc, [19, 99, 399, 1499], LOC_B); if (layers.length) scope.layers = layers; }
-  return { isRepo: true, commits: shas.length, scope, remote };
+  return { isRepo: true, commits: shas.length, scope, remote, shas: shas.slice(0, 20) };
+}
+
+// Did the work stick? Same definitions as the live `settle`: survived_7d = still reachable from HEAD or the default branch and not
+// reverted; rewritten = share of the lines it added that later commits deleted within 14 days. Anything git cannot show (a squash-merge,
+// an unmerged branch, work under a week old) is left out: "unknown" is never reported as a failure. Commit ids stay on this machine.
+const DAY_S = 86400;
+function defaultRef(cwd) {
+  for (const r of ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]) if (git(cwd, ["rev-parse", "--verify", "-q", r]) !== null) return r;
+  return null;
+}
+function addedDeleted(cwd, sha, ref, t) {
+  const added = (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean).map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
+  const total = added.reduce((n, c) => n + Number(c[0]), 0);
+  if (!total) return { added: 0, deleted: 0 };
+  const rows = (git(cwd, ["log", `--since=@${t + 1}`, `--until=@${t + 14 * DAY_S}`, "--format=", "--numstat", sha + ".." + ref, "--", ...added.map((c) => c[2])]) || "").split("\n").filter(Boolean);
+  const deleted = rows.map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[1])).reduce((n, c) => n + Number(c[1]), 0);
+  return { added: total, deleted };
+}
+export function survivalEvidence(cwd, shas, { now = Date.now() } = {}) {
+  if (!cwd || !shas?.length) return {};
+  const refs = ["HEAD", defaultRef(cwd)].filter(Boolean), nowS = Math.floor(now / 1000);
+  const times = shas.map((sha) => Number(git(cwd, ["show", "-s", "--format=%at", sha]))).filter(Boolean);
+  if (times.length !== shas.length) return {}; // a commit is gone from this clone
+  const newest = Math.max(...times);
+  if (nowS - newest < 7 * DAY_S) return {};
+  const where = shas.map((sha) => refs.find((r) => git(cwd, ["merge-base", "--is-ancestor", sha, r]) !== null));
+  const reverted = shas.some((sha) => refs.some((r) => (git(cwd, ["log", "--format=%H", "--fixed-strings", "--grep=This reverts commit " + sha, r]) || "") !== ""));
+  const out = {};
+  if (reverted) out.survived_7d = false;
+  else if (where.every(Boolean)) out.survived_7d = true;
+  else return out;
+  if (out.survived_7d && nowS - newest >= 14 * DAY_S) {
+    let added = 0, deleted = 0;
+    shas.slice(0, 10).forEach((sha, i) => { const r = addedDeleted(cwd, sha, where[i], times[i]); added += r.added; deleted += r.deleted; });
+    if (added) out.rewritten = Math.min(1, Math.round((deleted / added) * 1000) / 1000);
+  }
+  return out;
 }
 
 function promptText(m) {
@@ -189,6 +226,7 @@ export async function scan({ home = os.homedir(), since = 0, exclude = [], withG
     if (since && s.start < since) { skip("before --since"); continue; }
     const ev = withGit ? gitEvidence(s.cwd, s.start, s.end) : { isRepo: false };
     s.git = ev;
+    if (withGit && ev.commits) s.surv = survivalEvidence(s.cwd, ev.shas);
     s.variant = ev.isRepo ? "code" : "normal";
     s.task = s.variant === "code" ? classifyPrompt(s.prompt) : classifyNormal(s.prompt);
     s.prompt = undefined; // the prompt is never kept past classification
@@ -270,7 +308,8 @@ export function summarize(sessions) {
     return Object.entries(m).map(([k, a]) => {
       const withGit = a.filter((s) => s.variant === "code" && s.git?.isRepo);
       return { key: k, sessions: a.length, median_active_s: median(a.map((s) => s.active).filter((x) => x >= 10)), median_output_tokens: median(a.map((s) => s.tok.out)),
-        git_sessions: withGit.length, committed: withGit.filter((s) => s.git.commits > 0).length };
+        git_sessions: withGit.length, committed: withGit.filter((s) => s.git.commits > 0).length,
+        surv_n: withGit.filter((s) => s.surv?.survived_7d !== undefined).length, surv_yes: withGit.filter((s) => s.surv?.survived_7d === true).length };
     }).sort((x, y) => y.sessions - x.sessions);
   };
   const dates = sessions.map((s) => s.start).sort((a, b) => a - b);
@@ -282,10 +321,11 @@ export function summarize(sessions) {
 }
 
 const table = (title, rows, col) => {
-  const hasOut = rows.some((r) => r.median_output_tokens), hasGit = rows.some((r) => r.git_sessions);
+  const hasOut = rows.some((r) => r.median_output_tokens), hasGit = rows.some((r) => r.git_sessions), hasSurv = rows.some((r) => r.surv_n);
   const cols = [[col, (r) => r.key], ["sessions", (r) => String(r.sessions)], ["median time", (r) => fmtDur(r.median_active_s)]];
   if (hasOut) cols.push(["median output", (r) => fmtTok(r.median_output_tokens)]);
   if (hasGit) cols.push(["git-checked", (r) => String(r.git_sessions)], ["committed", (r) => (r.git_sessions ? pct(r.committed, r.git_sessions) : "-")]);
+  if (hasSurv) cols.push(["still there 7d+", (r) => (r.surv_n ? `${pct(r.surv_yes, r.surv_n)} of ${r.surv_n}` : "-")]);
   const head = cols.map((c) => c[0]), body = rows.map((r) => cols.map((c) => c[1](r)));
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
   const line = (c) => c.map((x, i) => (i ? x.padStart(w[i]) : x.padEnd(w[i]))).join("  ");
@@ -298,7 +338,7 @@ export function renderReport(sum, skipped) {
   return [
     `${sum.sessions} sessions, ${sum.first} to ${sum.last}: ${sum.code} in git repositories, ${sum.normal} elsewhere.` + (sk ? ` Skipped: ${sk}.` : ""),
     "", table("By model", sum.by_model, "model"), "", table("By task type (guessed from the first prompt, locally)", sum.by_task, "task"), "",
-    ...(sum.code ? ["'committed' = sessions in a git repo where you authored a commit between the session start and 30 minutes after its end. It is a lower bound on", "success (work that landed), not a quality score."] : []),
+    ...(sum.code ? ["'committed' = sessions in a git repo where you authored a commit between the session start and 30 minutes after its end. It is a lower bound on", "success (work that landed), not a quality score. 'still there 7d+' = of the committed sessions old enough and checkable, how many commits are still on your", "main line and were not reverted (squash-merged or unmerged work is left out, never counted as lost)."] : []),
     "Nothing was sent anywhere: this report was computed on this machine.",
   ].join("\n");
 }
@@ -310,6 +350,7 @@ export function buildHistory(sessions) {
   return [...m].map(([k, a]) => {
     const [harness, variant, task, model] = k.split("\t"), g = a.filter((x) => x.variant === "code" && x.git?.isRepo);
     return { harness, variant, task, model, n: a.length, git_n: g.length, committed: g.filter((x) => x.git.commits > 0).length,
+      surv_n: g.filter((x) => x.surv?.survived_7d !== undefined).length, surv_yes: g.filter((x) => x.surv?.survived_7d === true).length,
       med_active_s: median(a.map((x) => x.active).filter((v) => v >= 10)), med_out: median(a.map((x) => x.tok.out).filter((v) => v > 0)) };
   });
 }
@@ -324,6 +365,9 @@ export function saveHistory(rows, harnesses) {
 const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ input: process.stdin, output: process.stderr }); rl.question(q, (a) => { rl.close(); res(a.trim()); }); });
 const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
 
+// What git can show about a session that committed: always `committed`, plus survival/rewrite when checkable (see survivalEvidence).
+export const outcomeFor = (s) => ({ source: "client", committed: true, ...(s.surv || {}) });
+const evKey = (s) => JSON.stringify(s.surv || {});
 export const autonomyOf = (n) => (n >= 6 ? "interactive" : n >= 2 ? "guided" : n === 1 ? "one-shot" : undefined);
 export function buildCard(s, salt) {
   const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: s.harness || "claude-code", tokens: s.tok, measured: s.tok.in + s.tok.out + s.tok.cached > 0 ? ["tokens"] : [],
@@ -407,17 +451,21 @@ export async function run({ opt, rest, deps, out }) {
   const perHour = Math.min(300, Math.max(1, Number(opt("per-hour")) || 300)); // only used if the server has no batch endpoint
   const gapMs = isLocal(deps.api) && opt("gap-ms") !== undefined ? Number(opt("gap-ms")) : Math.ceil(3600 / perHour) * 1000;
   let batch = all ? eligible : eligible.slice(0, MAX);
+  // sessions already sent earlier whose git evidence has grown since (survived a week, rewritten share): send just the new signals
+  const upgrades = sessions.filter((s) => state.sessions[s.sid]?.receipt_id && s.git?.commits && s.surv && Object.keys(s.surv).length && state.sessions[s.sid].ev !== evKey(s));
   console.error(`\nContribution: ${eligible.length} sessions can be sent as anonymous cards.`);
   console.error(`  already sent earlier: ${sessions.length - fresh.length}`);
   console.error(`  coding sessions (in a git repo, outcome checked from git): ${codeN}`);
   console.error(`  everyday sessions (no git repo; task type only, outcome unknown, no weight): ${everydayN}`);
   if (otherN) console.error(`  not sent: ${otherN} whose task type could not be told from the first prompt (they answer nothing for others; add --include-other to send them anyway)`);
-  if (!batch.length) return 0;
-  console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
-  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote (coding sessions only), whether work landed.\nNever sent: prompts, names of people or companies, file or project names, repo names, branch names, commit messages, code, anything you typed. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
+  if (upgrades.length) console.error(`  outcome updates for sessions you sent earlier: ${upgrades.length} (whether the commits are still in place a week or more later, and how much was rewritten: both read from git, no code or names)`);
+  if (!batch.length && !upgrades.length) return 0;
+  if (batch.length) console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
+  if (upgrades.length) console.error("Example outcome update:\n" + JSON.stringify({ receipt_id: "rc_…", source: "client", ...upgrades[0].surv }, null, 2));
+  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote (coding sessions only), whether work landed, and for older coding work whether it was still in place a week later and what share was rewritten within two weeks.\nNever sent: prompts, names of people or companies, file or project names, repo names, branch names, commit messages, code, anything you typed. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
   if (all && batch.length > MAX) console.error(`\n--all: ${batch.length} cards, sent in batches of ${CHUNK}. The server accepts ${MAX} imported cards per hour per device, so this will pause and resume by itself; Ctrl-C is safe and re-running resumes where it stopped.`);
   else if (eligible.length > MAX) console.error(`\nThis run sends the first ${MAX} (the server's hourly import budget). Use --all to send everything (it waits for the budget), or re-run in an hour.`);
-  if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
+  if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards${upgrades.length ? ` and ${upgrades.length} outcome updates` : ""} to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
   // an earlier import on this machine keeps its device and salt in the shared state file: reuse them so repeated runs look like one contributor
   const device = state.device && state.salt ? { key: state.device, salt: state.salt } : await deps.device();
   if (!state.device && device.salt !== "env") { state.device = device.key; state.salt = device.salt; writeState(state); }
@@ -425,7 +473,7 @@ export async function run({ opt, rest, deps, out }) {
   for (let i = 0; i < batch.length;) {
     const chunk = batch.slice(i, i + CHUNK);
     if (useBatch) {
-      const items = chunk.map((s) => { const it = { card: buildCard(s, device.salt) }; if (s.git.commits) it.outcome = { source: "client", committed: true }; return it; });
+      const items = chunk.map((s) => { const it = { card: buildCard(s, device.salt) }; if (s.git.commits) it.outcome = outcomeFor(s); return it; });
       let r;
       try { r = await retryNet(deps, () => deps.http("POST", "/v1/receipts/batch", { items }, device.key), gapMs); }
       catch (e) {
@@ -435,7 +483,7 @@ export async function run({ opt, rest, deps, out }) {
       let wait = 0, done = 0;
       r.results.forEach((x, k) => {
         const s = chunk[k];
-        if (x.status === "stored") { state.sessions[s.sid] = { receipt_id: x.receipt_id, outcome: x.outcome }; sent++; done++; }
+        if (x.status === "stored") { state.sessions[s.sid] = { receipt_id: x.receipt_id, outcome: x.outcome, ev: evKey(s) }; sent++; done++; }
         else if (x.status === "rejected") { state.sessions[s.sid] = { error: x.error }; failed++; done++; console.error("rejected:", x.error); }
         else wait = Math.max(wait, x.retry_after_s || 3600); // deferred: not stored, retry later
       });
@@ -458,14 +506,21 @@ export async function run({ opt, rest, deps, out }) {
       try {
         const r = await sendCard(deps, card, device.key, gapMs);
         state.sessions[s.sid] = { receipt_id: r.receipt_id };
-        if (s.git.commits) { try { await deps.http("POST", "/v1/outcomes", { receipt_id: r.receipt_id, source: "client", committed: true }, device.key); state.sessions[s.sid].outcome = 200; } catch { /* settle can retry */ } }
+        if (s.git.commits) { try { await deps.http("POST", "/v1/outcomes", { receipt_id: r.receipt_id, ...outcomeFor(s) }, device.key); state.sessions[s.sid].outcome = 200; state.sessions[s.sid].ev = evKey(s); } catch { /* a later run retries */ } }
         sent++; writeState(state);
       } catch (e) { console.error("rejected:", e.message); failed++; state.sessions[s.sid] = { error: e.status || 1 }; writeState(state); }
       if (gapMs > 0) await sleep(gapMs);
     }
     i += chunk.length;
   }
-  out(JSON.stringify({ contributed: sent, failed }));
+  let updated = 0, updateFailed = 0;
+  for (const s of upgrades) {
+    const st = state.sessions[s.sid];
+    try { await deps.http("POST", "/v1/outcomes", { receipt_id: st.receipt_id, source: "client", ...s.surv }, device.key); st.ev = evKey(s); updated++; writeState(state); }
+    catch (e) { updateFailed++; console.error("outcome update failed:", e.message || e); if (e.status === 404 || e.status === 403) { st.ev = evKey(s); writeState(state); } }
+    await sleep(isLocal(deps.api) && gapMs < 1000 ? 5 : 1100); // POST /v1/outcomes allows about one request a second
+  }
+  out(JSON.stringify({ contributed: sent, failed, ...(upgrades.length ? { updated, update_failed: updateFailed } : {}) }));
   return 0;
 }
 

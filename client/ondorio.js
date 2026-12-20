@@ -357,6 +357,7 @@ function yourHistory(a, r, file = historyPath) {
   const models = rows.filter((x) => x.n >= 3).sort((p, q) => q.n - p.n).slice(0, 3).map((x) => {
     const o = { model: x.model, harness: x.harness, sessions: x.n };
     if (x.git_n >= 3) { o.git_checked = x.git_n; o.landed_pct = Math.round((100 * x.committed) / x.git_n); }
+    if (x.surv_n >= 3) { o.still_there_n = x.surv_n; o.still_there_pct = Math.round((100 * x.surv_yes) / x.surv_n); }
     if (x.med_active_s) o.median_time_s = Math.round(x.med_active_s);
     if (x.med_out) o.median_output_tokens = Math.round(x.med_out);
     return o;

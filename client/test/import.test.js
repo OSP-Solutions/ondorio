@@ -239,3 +239,35 @@ test("import saves a local history summary; preflight shows it, and says how to 
     assert.ok(!/history/.test(JSON.stringify(hits)), "history is read locally, never sent");
   } finally { srv.close(); }
 });
+
+test("survival evidence rides along with new cards, and sessions sent by an older client get one outcome update", async () => {
+  const home = fixture();
+  const { srv, seen, url } = await mockServer();
+  const cfg = path.join(home, ".config");
+  const env = { HOME: home, XDG_CONFIG_HOME: cfg, ONDORIO_API: url };
+  const args = ["import", "--contribute", "--all", "--yes", "--gap-ms=0"];
+  try {
+    const r1 = await runCli(args, env);
+    assert.equal(r1.code, 0, r1.err);
+    assert.deepEqual(seen.outcomes[0], { source: "client", committed: true, survived_7d: true }); // fixture commit is 10 days old
+    assert.deepEqual(JSON.parse(r1.out.trim().split("\n").pop()), { contributed: 3, failed: 0 });
+    // an older client recorded only `committed`: forget the evidence marker and run again
+    const sp = path.join(cfg, "ondorio", "import-state.json");
+    const st = JSON.parse(fs.readFileSync(sp, "utf8"));
+    for (const v of Object.values(st.sessions)) delete v.ev;
+    fs.writeFileSync(sp, JSON.stringify(st));
+    const before = seen.outcomes.length;
+    const r2 = await runCli(args, env);
+    assert.equal(r2.code, 0, r2.err);
+    assert.match(r2.err, /outcome updates for sessions you sent earlier: 1/);
+    assert.deepEqual(JSON.parse(r2.out.trim().split("\n").pop()), { contributed: 0, failed: 0, updated: 1, update_failed: 0 });
+    assert.equal(seen.outcomes.length, before + 1);
+    const up = seen.outcomes[before];
+    assert.match(up.receipt_id, /^rc_\d+$/); assert.equal(up.survived_7d, true); assert.equal(up.committed, undefined, "only the new signals are sent");
+    const r3 = await runCli(args, env); // the marker is stored: nothing more to send
+    assert.equal(seen.outcomes.length, before + 1);
+    assert.doesNotMatch(r3.err, /outcome updates/);
+    assert.ok(!JSON.stringify(seen).match(/TOPSECRET|secret-project/), "no names or commit ids leave the machine");
+    assert.ok(!/"[0-9a-f]{40}"/.test(JSON.stringify(seen)), "no commit ids are sent");
+  } finally { srv.close(); }
+});

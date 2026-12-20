@@ -1,6 +1,6 @@
 {
   "name": "ondorio",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), and get git/CI-checked results (aftermath). CLI and MCP server.",
   "type": "module",
   "bin": {
@@ -13,7 +13,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/import.test.js test/init.test.js test/chatgpt.test.js"
+    "test": "node --test test/import.test.js test/init.test.js test/chatgpt.test.js test/survival.test.js"
   },
   "engines": {
     "node": ">=18"
