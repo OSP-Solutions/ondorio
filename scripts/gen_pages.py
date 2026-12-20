@@ -94,6 +94,8 @@ def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="
 <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
 <link rel="service-desc" type="application/json" href="/openapi.json">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon.png" type="image/png" sizes="512x512">
+<link rel="apple-touch-icon" href="/icon.png">
 <!--VERIFY-->
 <script type="application/ld+json">{graph}</script>
 <style>{CSS}</style>
@@ -127,7 +129,7 @@ APP_LD = lambda name, url, desc: {"@type": "SoftwareApplication", "name": name, 
     "operatingSystem": "macOS, Linux, Windows, Docker", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "url": url, "description": desc,
     "codeRepository": "https://github.com/OSP-Solutions/ondorio", "license": "https://opensource.org/licenses/MIT", "sameAs": SAME}
 
-ORG_LD = {"@type": "Organization", "name": "Ondorio", "url": ORIGIN, "logo": ORIGIN + "/favicon.svg", "sameAs": SAME}
+ORG_LD = {"@type": "Organization", "name": "Ondorio", "url": ORIGIN, "logo": ORIGIN + "/icon.png", "sameAs": SAME}
 SITE_LD = {"@type": "WebSite", "name": "Ondorio", "url": ORIGIN}
 
 pages = {}
