@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.ondorio/ondorio",
   "title": "Ondorio",
-  "description": "Outcome memory for AI agents: ask what worked, record receipts, get git/CI-checked results.",
-  "version": "0.5.5",
+  "description": "Outcome data for AI agents: look up what has worked on similar tasks, record how a task went, report the outcome. Free, no account.",
+  "version": "0.5.6",
   "websiteUrl": "https://ondorio.com",
   "repository": {
     "url": "https://github.com/OSP-Solutions/ondorio",
@@ -28,7 +28,7 @@
     {
       "registryType": "npm",
       "identifier": "ondorio",
-      "version": "0.5.5",
+      "version": "0.5.6",
       "transport": {
         "type": "stdio"
       }
