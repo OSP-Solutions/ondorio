@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import zlib from "node:zlib";
 
 const bucket = (n, edges, names) => { for (let i = 0; i < edges.length; i++) if (n <= edges[i]) return names[i]; return names[names.length - 1]; };
 const FILE_B = ["1", "2-3", "4-10", "11-30", "31+"], LOC_B = ["1-19", "20-99", "100-399", "400-1499", "1500+"];
@@ -181,6 +182,71 @@ export async function scan({ home = os.homedir(), since = 0, exclude = [], withG
   return { sessions, skipped, rootDir: claudeDir };
 }
 
+// ChatGPT data export (Settings > Data controls > Export): a .zip, an unzipped folder, or one conversations*.json. Read locally; each
+// conversation yields: model (most-used model_slug), message timestamps (for active time), and the first user message, which is
+// classified by the same local keyword rules and then dropped. The export has no token counts, so none are claimed.
+const MAX_AGE_MS = 395 * 86400000; // the server rejects cards older than 400 days
+function zipEntries(file) {
+  const b = fs.readFileSync(file);
+  let e = b.length - 22; while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("not a zip file");
+  let n = b.readUInt16LE(e + 10), off = b.readUInt32LE(e + 16); const out = [];
+  for (; n > 0; n--) {
+    if (b.readUInt32LE(off) !== 0x02014b50) break;
+    const method = b.readUInt16LE(off + 10), csize = b.readUInt32LE(off + 20), nl = b.readUInt16LE(off + 28), xl = b.readUInt16LE(off + 30), cl = b.readUInt16LE(off + 32), lho = b.readUInt32LE(off + 42);
+    const name = b.toString("utf8", off + 46, off + 46 + nl);
+    out.push({ name, read: () => { const lnl = b.readUInt16LE(lho + 26), lxl = b.readUInt16LE(lho + 28), start = lho + 30 + lnl + lxl, raw = b.subarray(start, start + csize); return method === 0 ? raw : zlib.inflateRawSync(raw); } });
+    off += 46 + nl + xl + cl;
+  }
+  return out;
+}
+const isConvFile = (n) => /(^|\/)conversations(-\d+)?\.json$/.test(n);
+function chatgptSources(p) {
+  const st = fs.statSync(p);
+  if (st.isDirectory()) return fs.readdirSync(p).filter(isConvFile).sort().map((f) => () => fs.readFileSync(path.join(p, f), "utf8"));
+  if (/\.zip$/i.test(p)) return zipEntries(p).filter((z) => isConvFile(z.name)).sort((a, b) => a.name.localeCompare(b.name)).map((z) => () => z.read().toString("utf8"));
+  return [() => fs.readFileSync(p, "utf8")];
+}
+const partsText = (c) => (Array.isArray(c?.parts) ? c.parts.filter((x) => typeof x === "string").join("\n") : typeof c?.text === "string" ? c.text : "");
+export function parseChatgptConversation(c) {
+  const msgs = Object.values(c.mapping || {}).map((n) => n?.message).filter(Boolean);
+  const ts = [], models = {}; let prompt = "", firstT = Infinity, userMsgs = 0;
+  for (const m of msgs) {
+    const t = m.create_time ? m.create_time * 1000 : 0; if (t) ts.push(t);
+    if (m.author?.role === "assistant" && m.metadata?.model_slug) models[m.metadata.model_slug] = (models[m.metadata.model_slug] || 0) + 1;
+    if (m.author?.role === "user" && !m.metadata?.is_user_system_message) {
+      const q = promptText({ content: partsText(m.content) });
+      if (q.length >= 8) { userMsgs++; if (t && t < firstT || !prompt) { prompt = q; firstT = t || firstT; } }
+    }
+  }
+  const model = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0] || c.default_model_slug || undefined;
+  ts.sort((a, b) => a - b);
+  let active = 0; for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / 1000; if (g <= 600) active += g; }
+  const start = ts[0] || (c.create_time ? c.create_time * 1000 : 0), end = ts[ts.length - 1] || (c.update_time ? c.update_time * 1000 : start);
+  return { sid: "chatgpt-" + (c.conversation_id || c.id || ""), cwd: "", prompt, userMsgs, model, tok: { in: 0, out: 0, cached: 0 }, active: Math.round(active), start, end, harness: "chatgpt" };
+}
+export function scanChatgpt(p, { since = 0, exclude = [], now = Date.now() } = {}) {
+  let sources; try { sources = chatgptSources(p); } catch (e) { return { sessions: [], skipped: {}, error: `cannot read ${p}: ${e.message}` }; }
+  if (!sources.length) return { sessions: [], skipped: {}, error: `no conversations*.json found in ${p}` };
+  const skipped = {}, skip = (w) => { skipped[w] = (skipped[w] || 0) + 1; }, sessions = [];
+  const ex = exclude.map((x) => x.toLowerCase());
+  for (const read of sources) {
+    let list; try { list = JSON.parse(read()); } catch { skip("unreadable file"); continue; }
+    for (const c of Array.isArray(list) ? list : []) {
+      const s = parseChatgptConversation(c);
+      if (!s.sid || !s.start || !s.model || !s.prompt) { skip("no model or prompt"); continue; }
+      if (!/^[a-z0-9][a-z0-9._:/@-]{1,63}$/.test(s.model)) { skip("unusual model name"); continue; }
+      if (ex.some((x) => s.prompt.toLowerCase().includes(x) || (c.title || "").toLowerCase().includes(x))) { skip("excluded by --exclude"); continue; }
+      if (s.end > now - 3 * 3600 * 1000) { skip("still active (last 3h)"); continue; }
+      if (s.start < now - MAX_AGE_MS) { skip("older than 400 days (the server's limit)"); continue; }
+      if (since && s.start < since) { skip("before --since"); continue; }
+      s.git = { isRepo: false }; s.variant = "normal"; s.task = classifyNormal(s.prompt); s.prompt = undefined; s.project = "";
+      sessions.push(s);
+    }
+  }
+  return { sessions, skipped };
+}
+
 export function summarize(sessions) {
   const group = (keyFn) => {
     const m = {};
@@ -200,21 +266,24 @@ export function summarize(sessions) {
 }
 
 const table = (title, rows, col) => {
-  const head = [col, "sessions", "median time", "median output", "git-checked", "committed"];
-  const body = rows.map((r) => [r.key, String(r.sessions), fmtDur(r.median_active_s), fmtTok(r.median_output_tokens), String(r.git_sessions), r.git_sessions ? pct(r.committed, r.git_sessions) : "-"]);
+  const hasOut = rows.some((r) => r.median_output_tokens), hasGit = rows.some((r) => r.git_sessions);
+  const cols = [[col, (r) => r.key], ["sessions", (r) => String(r.sessions)], ["median time", (r) => fmtDur(r.median_active_s)]];
+  if (hasOut) cols.push(["median output", (r) => fmtTok(r.median_output_tokens)]);
+  if (hasGit) cols.push(["git-checked", (r) => String(r.git_sessions)], ["committed", (r) => (r.git_sessions ? pct(r.committed, r.git_sessions) : "-")]);
+  const head = cols.map((c) => c[0]), body = rows.map((r) => cols.map((c) => c[1](r)));
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
   const line = (c) => c.map((x, i) => (i ? x.padStart(w[i]) : x.padEnd(w[i]))).join("  ");
   return [title, line(head), line(w.map((n) => "-".repeat(n))), ...body.map(line)].join("\n");
 };
 
 export function renderReport(sum, skipped) {
-  if (!sum.sessions) return "No Claude Code or Codex sessions found to report on.";
+  if (!sum.sessions) return "No sessions found to report on.";
   const sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ");
   return [
     `${sum.sessions} sessions, ${sum.first} to ${sum.last}: ${sum.code} in git repositories, ${sum.normal} elsewhere.` + (sk ? ` Skipped: ${sk}.` : ""),
     "", table("By model", sum.by_model, "model"), "", table("By task type (guessed from the first prompt, locally)", sum.by_task, "task"), "",
-    "'committed' = sessions in a git repo where you authored a commit between the session start and 30 minutes after its end. It is a lower bound on",
-    "success (work that landed), not a quality score. Nothing was sent anywhere: this report was computed on this machine.",
+    ...(sum.code ? ["'committed' = sessions in a git repo where you authored a commit between the session start and 30 minutes after its end. It is a lower bound on", "success (work that landed), not a quality score."] : []),
+    "Nothing was sent anywhere: this report was computed on this machine.",
   ].join("\n");
 }
 
@@ -222,7 +291,7 @@ const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ 
 const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
 
 export function buildCard(s, salt) {
-  const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: s.harness || "claude-code", tokens: s.tok, measured: ["tokens"],
+  const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: s.harness || "claude-code", tokens: s.tok, measured: s.tok.in + s.tok.out + s.tok.cached > 0 ? ["tokens"] : [],
     occurred_at: new Date(Math.floor(s.start / 86400000) * 86400000).toISOString(), self_outcome: "unknown" };
   if (s.active >= 10) { base.duration_s = Math.min(s.active, 30 * 86400); base.measured.push("duration"); }
   if (s.variant !== "code") return base; // everyday sessions: enums and numbers only, no repo, no scope, nothing to verify against git
@@ -268,7 +337,11 @@ export async function run({ opt, rest, deps, out }) {
   const exclude = rest.filter((x) => x.startsWith("--exclude=")).map((x) => x.slice(10)).filter(Boolean);
   const source = (rest.find((x) => x.startsWith("--source=")) || "--source=all").slice(9);
   if (!["all", "claude", "codex"].includes(source)) { console.error("ondorio: --source must be all, claude or codex"); return 2; }
-  const { sessions, skipped, missing } = await scan({ since, exclude, source });
+  const chatgpt = opt("chatgpt");
+  if (rest.includes("--chatgpt") && !chatgpt) { console.error("ondorio: --chatgpt needs a path: --chatgpt=export.zip (or an unzipped folder, or conversations.json)"); return 2; }
+  const cg = chatgpt ? scanChatgpt(chatgpt.replace(/^~(?=\/)/, os.homedir()), { since, exclude }) : null;
+  if (cg?.error) { console.error("ondorio: " + cg.error); return 2; }
+  const { sessions, skipped, missing } = cg || await scan({ since, exclude, source });
   if (missing) { out("No session logs found (looked in ~/.claude/projects and ~/.codex/sessions). This command reads Claude Code and Codex logs; for ChatGPT or Claude chat, use the connector: https://ondorio.com/connect"); return 0; }
   const sum = summarize(sessions);
   if (flag("json")) out(JSON.stringify({ ...sum, skipped }, null, 2)); else out(renderReport(sum, skipped));

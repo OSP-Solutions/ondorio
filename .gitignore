@@ -14,3 +14,7 @@ private-key.hex
 docs/askcelesta-prompt.md
 DEPLOY.local.md
 .deploy.env
+
+# personal data exports
+*.zip
+conversations*.json

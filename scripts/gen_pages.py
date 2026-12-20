@@ -321,7 +321,7 @@ npx ondorio init --hooks    # optional: also settle receipts automatically at se
 <tr><td><code>npx ondorio preflight refactor typescript M</code></td><td>Ask what has worked on similar work.</td></tr>
 <tr><td><code>npx ondorio status</code></td><td>Show pending receipts and what has been reported.</td></tr>
 <tr><td><code>npx ondorio settle</code></td><td>Check git and CI for pending receipts and report outcomes.</td></tr>
-<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code and Codex sessions: which models and task types, how often work landed in git. Sends nothing; <code>--source=claude|codex</code> picks one tool, <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything in one resumable run).</td></tr>
+<tr><td><code>npx ondorio import</code></td><td>Local report on your past Claude Code and Codex sessions (or a ChatGPT data export with <code>--chatgpt=export.zip</code>): which models and task types, how often work landed in git. Sends nothing; <code>--source=claude|codex</code> picks one tool, <code>--contribute</code> previews anonymous cards and asks first (<code>--all</code> sends everything in one resumable run).</td></tr>
 <tr><td><code>npx ondorio mcp</code></td><td>Run as a stdio MCP server (what the config entry runs).</td></tr></tbody></table></section>
 <section aria-labelledby="s3"><h2 id="s3">What init changes</h2>
 <table><tbody>
@@ -450,7 +450,9 @@ start_body = f"""<div class="hero"><h1>Get started: <em>pick how you work</em></
 <section id="import" aria-labelledby="imp-h"><h2 id="imp-h">Already use Claude Code or Codex? Look at your own history first</h2>
 <p>One command reads the session logs Claude Code and Codex already keep on your machine and asks git what landed. It prints a report by model and task type. Nothing is sent anywhere.</p>
 <pre><code>npx ondorio import                        # local report only
-npx ondorio import --exclude=work-repo    # leave projects out (match on folder name)</code></pre>
+npx ondorio import --exclude=work-repo    # leave projects out (match on folder name)
+npx ondorio import --chatgpt=~/Downloads/chatgpt-export.zip   # your ChatGPT data export (Settings, Data controls, Export)</code></pre>
+<p>The ChatGPT export is read on your machine: only model name, timestamps and a local guess of the task type are used, and the first message is dropped after that. It has no token counts or git, so those cards say so and carry no weight. Only the last 13 months are used (the server rejects older cards).</p>
 <p>If you want to help others choose models, add <code>--contribute</code>. It shows the exact anonymous card first and asks before sending anything. Use <code>--all</code> to send everything in one run in batches, so a few hundred sessions take seconds; safe to interrupt and resume. Cards hold only a task type, model, token counts, a rounded date, size buckets and a salted hash of the git remote: never prompts, file or repo names, commit messages or code. Everyday sessions (no git repository: writing, research, business development and so on) are sent too, as a task domain only: no names of people or companies, no text. Their outcome is unknown, so they carry no weight until real outcomes exist. Imported sessions with no checkable result carry no weight; where git shows a commit they count as a self-report, the lowest weight.</p></section>
 <section aria-labelledby="w-h"><h2 id="w-h">What happens, in plain words</h2>
 {cards([("Before","See what worked","You describe the kind of task. Ondorio shows which models and approaches have held up on similar work, or says there is not enough data yet."),

@@ -24,7 +24,7 @@ Researched 2026-12-19 from vendor docs. "Verified" = read in the vendor's own do
 |---|---|
 | Claude Code (`~/.claude/projects`) | shipped 0.4.x |
 | Codex (`~/.codex/sessions`) | shipped 0.5.0, tested on 63 real local sessions (`--source=codex`) |
-| ChatGPT data export | NOT built: `conversations.json` is undocumented. Needs a real export from a user to code against. No tokens or git in it, so cards would be everyday-only with a model name |
+| ChatGPT data export | shipped 0.5.2 (`--chatgpt=<zip\|folder\|json>`), tested on a real 4,661-conversation export (493 in the 400-day window). Everyday cards only: model, active time, local task guess; no tokens, no weight |
 | Claude.ai export | NOT built: layout undocumented |
 | Cursor | no usable local log format checked |
 
@@ -37,9 +37,8 @@ Researched 2026-12-19 from vendor docs. "Verified" = read in the vendor's own do
 ## Next candidates
 
 1. Run `claude plugin validate` on the plugin and install it from a clean profile.
-2. Get a ChatGPT export from a willing user, then write the importer.
-3. Confirm Cursor and Codex config syntax against their docs and drop the "check docs" wording.
-4. Submit to the Claude and OpenAI directories.
+2. Confirm Cursor and Codex config syntax against their docs and drop the "check docs" wording.
+3. Submit to the Claude and OpenAI directories.
 
 ---
 

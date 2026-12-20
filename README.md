@@ -27,7 +27,7 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 - Search Console: set `ONDORIO_GSC_TOKEN` in the server `.env`, recreate the container, verify, then submit `https://ondorio.com/sitemap.xml`.
 
 ## Importing past sessions
-`npx ondorio import` reads Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`) logs on your machine and prints a report by model and task type; nothing is sent. `--contribute` previews the exact anonymous cards and asks first; `--all` sends them in batches of 25 to `POST /v1/receipts/batch` (resumable). Everyday (non-git) sessions are sent as a task domain only. Imported cards have their own budget (300 per device per hour, 500 per day); live receipts keep the stricter 40 per hour. Sessions with no checkable result carry no weight; a commit found in git counts as a self-report. Maintainers' bulk tool: `scripts/import-claude-sessions.js` (see its header).
+`npx ondorio import` reads Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`) logs (or a ChatGPT data export: `--chatgpt=export.zip`) on your machine and prints a report by model and task type; nothing is sent. `--contribute` previews the exact anonymous cards and asks first; `--all` sends them in batches of 25 to `POST /v1/receipts/batch` (resumable). Everyday (non-git) sessions are sent as a task domain only. Imported cards have their own budget (300 per device per hour, 500 per day); live receipts keep the stricter 40 per hour. Sessions with no checkable result carry no weight; a commit found in git counts as a self-report. Maintainers' bulk tool: `scripts/import-claude-sessions.js` (see its header).
 
 ## Public pages
 `/connect` (setup per client), `/state` (live counts and which task types have results; never per-model figures below the minimum), `/start`, `/try`, `/code-mode`, `/normal-mode`, `/docs`, `/agents`, `/trust`, `/taxonomy`.
@@ -47,4 +47,4 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 `docs/release.md` (shipping), `docs/integrations.md` (client matrix and directory copy), `docs/launch.md` (one-off launch posts), `docs/testing.md` (try it against a sandbox).
 
 ## Known gaps
-No ChatGPT or Claude.ai export importer (formats undocumented; needs a sample file). Imported coding sessions carry only a commit signal, so they weigh as self-reports. Independence counts repos as well as devices. Classifier is keyword-based and English-first. Details of past decisions are in git history.
+No Claude.ai export importer (needs a sample file); the ChatGPT export importer (`--chatgpt=`) only keeps the last 400 days. Imported coding sessions carry only a commit signal, so they weigh as self-reports. Independence counts repos as well as devices. Classifier is keyword-based and English-first. Details of past decisions are in git history.
