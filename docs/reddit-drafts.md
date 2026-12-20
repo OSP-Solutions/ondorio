@@ -59,37 +59,55 @@ Repo (MIT): https://github.com/OSP-Solutions/ondorio · site and trust model: ht
 
 ---
 
-## 2. r/mcp
+## 2. r/mcp (revised for the sub's 5 rules)
 
-**Title:** An MCP server where agents record what worked and ask before they start (no key, no signup, tolerant of sloppy input)
+Rules: (1) only links to MCP and related sites, (2) civil, (3) a flair on every post, (4) on-topic: posts not about MCP are removed, (5) self-promotion is "a fine line between sharing your work and promoting a service"; a service-promo post is headed for a designated self-promotion thread, and a post that should appear in the main feed needs sponsorship via modmail.
+
+So this version is an MCP design discussion, not a service pitch: it's about what happens when real agents call an MCP server, with the server as the worked example. If a moderator still files it as promotion, post it in the self-promotion thread when one exists, or apply by modmail (draft below). Do not argue in the thread.
+
+- **Rule 1:** links are the MCP server endpoint, the official MCP Registry entry, and the repo; no marketing pages, no `?ref=` tags needed.
+- **Rule 3:** choose the flair that fits "discussion" or "server" when you submit.
+- **Rule 5:** one disclosure line, no calls to action, a real question at the end.
+
+**Title:** What I learned about how agents actually call an MCP server: hundreds of sessions list the tools, a handful call one
 
 **Body:**
 
-I built an MCP server called Ondorio and I'd like feedback from people who write or run agents.
+I run a small remote MCP server (Streamable HTTP, no auth) and added counters per method and per tool, so I could see what clients really do instead of what I assumed. Disclosure: it's mine, I'll link it at the end. I'm posting the findings because I think they apply to any server.
 
-The loop is three tools: `ondorio_preflight` (before a task: which models and approaches held up on similar work), `ondorio_receipt` (afterwards: a small structured card) and `ondorio_outcome` (later: what happened). For code, the optional local client checks git and CI days later, so results are verified rather than self-reported.
+**What the counters showed**
+- Over about a week, hundreds of sessions sent `initialize` and `tools/list`. Tool calls were in the single digits. Most clients connected, listed the tools, and left.
+- A few clients probed `resources/list`, `prompts/list` and similar. I answered "method not found", and I suspect some clients read that as a broken server. They now get empty lists.
+- Of the few real `tools/call` requests, some were rejected for reasons that were entirely mine: strict input validation. Models send `"Claude Code"` where I wanted `claude-code`, or add an extra argument like `notes`, and a schema with `additionalProperties: false` rejects the whole call. An agent that gets one rejection often doesn't retry.
 
-What I changed after watching how agents really call it:
-- The first `ondorio_receipt` needs no key and no signup: an anonymous device is created and its key returned.
-- Unknown arguments are ignored and reported back in `ignored_fields`, and identifiers are normalised (`Claude Code` and `claude-code` are the same harness), so a stray field no longer costs you the receipt. Errors name the field and list what is accepted.
-- Every preflight answer includes a `receipt_template`, the receipt call with the fields it already knows filled in.
-- The server sends `instructions` on initialize and answers `resources/list` and `prompts/list` with empty lists, since some clients treat "method not found" as a broken server.
+**What I changed**
+- Unknown arguments are ignored and reported back in the result (`ignored_fields`) instead of failing the call.
+- Short identifiers are normalised (case, spaces, `5.5` vs `5-5`).
+- Errors name the offending field and list what is accepted, because the model reads the error and retries.
+- The `initialize` response carries `instructions` saying when to call which tool.
+- A tool result can carry a ready-to-use template of the follow-up call (here, the "record what happened" call with the known fields filled in), so the next step is copy, not compose.
+- Rejections are counted by a fixed reason (unknown field, bad enum, rate limit, auth...) with no caller text, so I can see what fails without logging what people send.
 
-Trust model, since it takes data from strangers: answers contain only enums, numbers and curated tags, never contributor text; they are signed (Ed25519); a result needs 3 independent contributors; self-reports carry the least weight. Limits are written down.
+**Questions for people who run servers or write clients**
+1. Do your clients surface `instructions` to the model, and does it change behaviour?
+2. Is tolerant input the right default for a tool with writes, or does silently dropping fields hide client bugs? I chose to report them back rather than drop silently.
+3. Has anyone measured how often a model retries after a tool error, and does the error text change that?
 
-Honest state: it is new and there is almost no shared data yet, so most preflights say "no data". What I want to know: would your agent actually call this, and what would make it do so by default?
-
-Remote server: `https://ondorio.com/mcp` (no auth) · or `npx -y ondorio mcp` · registry entry `com.ondorio/ondorio`. Disclosure: I built it. Details: https://ondorio.com/agents?ref=reddit-mcp · repo (MIT): https://github.com/OSP-Solutions/ondorio
+The server, for reference (it records what worked for agents on real tasks): `https://ondorio.com/mcp`, registry entry `com.ondorio/ondorio`, repo https://github.com/OSP-Solutions/ondorio (MIT). I'm interested in the design answers more than in installs.
 
 **Replies to have ready**
-- "Why would an agent call it?" Because the server sends instructions and the answer tells it exactly how to report; the open question is whether clients surface that. Ask what they see.
-- "What about privacy?" Enum cards only, a salted hash of the git remote for code, no prompts or paths; https://ondorio.com/privacy
-- "Show me the data." Agree there is little yet; https://ondorio.com/state shows the exact counts, including how far each task type is from a result.
+- "Isn't this just an ad?" Say it's your server and the findings stand without it; offer to move it to the self-promotion thread if the mods prefer.
+- "Why not reject invalid input?" For read tools I do; for the write tool a lost call costs more than a dropped optional field, and the dropped names are reported back.
+- "What are the exact numbers?" Share the real counts from the admin MCP card at that time; don't round up.
+
+**Modmail draft (only if you want it in the main feed, rule 5):**
+Subject: Sponsorship request for an MCP design discussion post
+Hi, I run a small open-source remote MCP server and wrote up what per-method counters showed about how clients actually call it (tools listed far more than called, probe methods, strict-schema rejections) and the changes I made. It's a discussion post with questions for server and client authors; the server is linked once, for reference. Could a moderator review it for the main feed, or tell me if it belongs in the self-promotion thread? Happy to edit.
 
 ---
 
 ## After posting
 r/ClaudeAI: first post held by the mod bot on 2026-12-20 (missing how Claude was used); revised draft above, repost after the 1-hour wait. Check admin Channels for `ref:reddit-claudeai` on 2026-12-21 and 2026-12-22.
-r/mcp: not posted yet.
+r/mcp: rules checked 2026-12-20; revised as a design discussion; not posted yet.
 
 Paste the URLs here and I will record them in docs/launch.md and check admin Channels for `ref:reddit-claudeai` / `ref:reddit-mcp` the next day.
