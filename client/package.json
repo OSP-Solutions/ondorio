@@ -1,6 +1,6 @@
 {
   "name": "ondorio",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), and get git/CI-checked results (aftermath). CLI and MCP server.",
   "type": "module",
   "bin": {

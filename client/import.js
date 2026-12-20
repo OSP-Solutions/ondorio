@@ -87,8 +87,23 @@ function promptText(m) {
   return t.replace(/<(system-reminder|local-command-[a-z]+|command-[a-z]+|pasted_content[^>]*)>[\s\S]*?<\/\1>/g, " ").replace(/<[^>]{1,80}>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// Approach evidence from tool use, as booleans only (never commands, paths or content), main thread only.
+const TEST_RE = /\b(npm (run )?test|pnpm (run )?test|yarn test|bun test|pytest|go test|cargo test|jest|vitest|mocha|rspec|phpunit|mvn test|gradle test|dotnet test|make test)\b/;
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]), READ_TOOLS = new Set(["Read", "Grep", "Glob"]);
+function toolSignals() {
+  const sg = { edited: false, reads: 0, plan: false, sub: false, testFirst: false, readFirst: false };
+  return { sg, on(b) {
+    const n = b?.name;
+    if (n === "ExitPlanMode") sg.plan = true;
+    else if (n === "Task" || n === "Agent") sg.sub = true;
+    else if (EDIT_TOOLS.has(n)) { if (!sg.edited) { sg.edited = true; sg.readFirst = sg.reads >= 3; } }
+    else if (READ_TOOLS.has(n)) { if (!sg.edited) sg.reads++; }
+    else if (n === "Bash" && !sg.edited && typeof b.input?.command === "string" && TEST_RE.test(b.input.command)) sg.testFirst = true;
+  } };
+}
+
 async function parseSession(file) {
-  const ts = [], byMsg = new Map(), models = {};
+  const ts = [], byMsg = new Map(), models = {}, tools = toolSignals();
   let cwd = "", prompt = "", userMsgs = 0;
   const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
   for await (const line of rl) {
@@ -103,6 +118,7 @@ async function parseSession(file) {
       const m = o.message;
       if (m.model && !m.model.startsWith("<")) models[m.model] = (models[m.model] || 0) + 1;
       if (m.usage) byMsg.set(m.id || o.uuid, m.usage);
+      if (!o.isSidechain && Array.isArray(m.content)) for (const b of m.content) if (b?.type === "tool_use") tools.on(b);
     }
   }
   const tok = { in: 0, out: 0, cached: 0 };
@@ -110,14 +126,14 @@ async function parseSession(file) {
   ts.sort((a, b) => a - b);
   let active = 0; for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / 1000; if (g <= 600) active += g; }
   const model = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0];
-  return { sid: path.basename(file, ".jsonl"), cwd, prompt, userMsgs, model, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1] };
+  return { sid: path.basename(file, ".jsonl"), cwd, prompt, userMsgs, model, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1], signals: tools.sg };
 }
 
 
 // Codex CLI / app rollouts: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. Same rules: timestamps, model, token totals, cwd, first prompt (classified, then dropped).
 async function parseCodexSession(file) {
   const ts = [], models = {};
-  let cwd = "", prompt = "", sid = "", last = null;
+  let cwd = "", prompt = "", sid = "", last = null, userMsgs = 0;
   const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
   for await (const line of rl) {
     let o; try { o = JSON.parse(line); } catch { continue; }
@@ -126,9 +142,9 @@ async function parseCodexSession(file) {
     if (o.type === "session_meta") { sid = sid || p.id || ""; cwd = cwd || p.cwd || ""; }
     else if (o.type === "turn_context") { cwd = cwd || p.cwd || ""; if (p.model) models[p.model] = (models[p.model] || 0) + 1; }
     else if (o.type === "event_msg" && p.type === "token_count" && p.info?.total_token_usage) last = p.info.total_token_usage;
-    else if (o.type === "response_item" && p.type === "message" && p.role === "user" && !prompt) {
+    else if (o.type === "response_item" && p.type === "message" && p.role === "user") {
       const txt = (Array.isArray(p.content) ? p.content.filter((x) => x?.text).map((x) => x.text).join("\n") : "");
-      if (!/^\s*(<|# AGENTS)/.test(txt)) { const q = promptText({ content: txt }); if (q.length >= 8) prompt = q; }
+      if (!/^\s*(<|# AGENTS)/.test(txt)) { const q = promptText({ content: txt }); if (q.length >= 8) { userMsgs++; if (!prompt) prompt = q; } }
     }
   }
   const u = last || {};
@@ -136,7 +152,7 @@ async function parseCodexSession(file) {
   ts.sort((a, b) => a - b);
   let active = 0; for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / 1000; if (g <= 600) active += g; }
   const real = Object.entries(models).filter(([m]) => !/auto-review/.test(m)).sort((a, b) => b[1] - a[1])[0]?.[0];
-  return { sid: "codex-" + (sid || path.basename(file, ".jsonl")), cwd, prompt, userMsgs: 0, model: real, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1], harness: "codex" };
+  return { sid: "codex-" + (sid || path.basename(file, ".jsonl")), cwd, prompt, userMsgs, model: real, tok, active: Math.round(active), start: ts[0], end: ts[ts.length - 1], harness: "codex" };
 }
 
 function listFiles(dir, depth) {
@@ -287,18 +303,45 @@ export function renderReport(sum, skipped) {
   ].join("\n");
 }
 
+// Local-only summary so `ondorio preflight` can show what worked in the user's own sessions. Aggregates only; never uploaded.
+export function buildHistory(sessions) {
+  const m = new Map();
+  for (const s of sessions) { const k = [s.harness || "claude-code", s.variant, s.task || "other", s.model].join("\t"); (m.get(k) || m.set(k, []).get(k)).push(s); }
+  return [...m].map(([k, a]) => {
+    const [harness, variant, task, model] = k.split("\t"), g = a.filter((x) => x.variant === "code" && x.git?.isRepo);
+    return { harness, variant, task, model, n: a.length, git_n: g.length, committed: g.filter((x) => x.git.commits > 0).length,
+      med_active_s: median(a.map((x) => x.active).filter((v) => v >= 10)), med_out: median(a.map((x) => x.tok.out).filter((v) => v > 0)) };
+  });
+}
+export const HISTORY = () => path.join(path.dirname(STATE()), "history.json");
+export function saveHistory(rows, harnesses) {
+  let old = []; try { old = JSON.parse(fs.readFileSync(HISTORY(), "utf8")).rows || []; } catch { /* first run */ }
+  const keep = old.filter((r) => !harnesses.includes(r.harness));
+  fs.mkdirSync(path.dirname(HISTORY()), { recursive: true });
+  fs.writeFileSync(HISTORY(), JSON.stringify({ v: 1, built: new Date().toISOString(), rows: [...keep, ...rows] }) + "\n", { mode: 0o600 });
+}
+
 const ask = (q) => new Promise((res) => { const rl = readline.createInterface({ input: process.stdin, output: process.stderr }); rl.question(q, (a) => { rl.close(); res(a.trim()); }); });
 const STATE = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "ondorio", "import-state.json");
 
+export const autonomyOf = (n) => (n >= 6 ? "interactive" : n >= 2 ? "guided" : n === 1 ? "one-shot" : undefined);
 export function buildCard(s, salt) {
   const base = { v: 2, variant: s.variant, task_type: s.task || "other", model: s.model, harness: s.harness || "claude-code", tokens: s.tok, measured: s.tok.in + s.tok.out + s.tok.cached > 0 ? ["tokens"] : [],
     occurred_at: new Date(Math.floor(s.start / 86400000) * 86400000).toISOString(), self_outcome: "unknown" };
   if (s.active >= 10) { base.duration_s = Math.min(s.active, 30 * 86400); base.measured.push("duration"); }
-  if (s.variant !== "code") return base; // everyday sessions: enums and numbers only, no repo, no scope, nothing to verify against git
+  const lvl = autonomyOf(s.userMsgs);
+  if (s.variant !== "code") { if (lvl) base.scope = { autonomy: lvl }; return base; } // everyday sessions: enums and numbers only, no repo, nothing to verify against git
   const card = base;
   if (s.git.remote) card.repo_hash = createHmac("sha256", salt).update(s.git.remote).digest("hex").slice(0, 32);
   if (s.git.commits) { card.self_outcome = "success"; if (s.git.scope?.files) card.scope = s.git.scope; }
   if (!card.scope) card.size = sizeFromTokens(s.tok.out);
+  if (lvl) card.scope = { ...(card.scope || {}), autonomy: lvl };
+  const g = s.signals, tags = [];
+  if (g?.plan) tags.push("plan-first");
+  if (g?.testFirst) tags.push("tests-first");
+  if (g?.sub) tags.push("subagents");
+  if (g?.readFirst) tags.push("read-before-edit");
+  if (tags.length) card.approach = tags;
   return card;
 }
 
@@ -344,17 +387,21 @@ export async function run({ opt, rest, deps, out }) {
   const { sessions, skipped, missing } = cg || await scan({ since, exclude, source });
   if (missing) { out("No session logs found (looked in ~/.claude/projects and ~/.codex/sessions). This command reads Claude Code and Codex logs; for ChatGPT or Claude chat, use the connector: https://ondorio.com/connect"); return 0; }
   const sum = summarize(sessions);
+  const scanned = chatgpt ? ["chatgpt"] : source === "claude" ? ["claude-code"] : source === "codex" ? ["codex"] : ["claude-code", "codex"];
+  if (!flag("no-history")) { try { saveHistory(buildHistory(sessions), scanned); } catch { /* best effort */ } }
   if (flag("json")) out(JSON.stringify({ ...sum, skipped }, null, 2)); else out(renderReport(sum, skipped));
   if (!flag("contribute")) {
+    if (!flag("json")) out("\nA local summary was saved (not uploaded) so `npx ondorio preflight <task_type>` can show what worked in your own history. Skip it with --no-history.");
     if (!flag("json")) out("\nWant this to help others choose models? `npx ondorio import --contribute` shows exactly what would be sent and asks first.");
     return 0;
   }
 
   const state = readState();
   const fresh = sessions.filter((s) => !state.sessions[s.sid]);
-  const eligible = fresh;
+  const isOther = (s) => (s.variant === "code" ? !s.task : s.task === "other");
+  const eligible = flag("include-other") ? fresh : fresh.filter((s) => !isOther(s));
   const codeN = eligible.filter((s) => s.variant === "code").length, everydayN = eligible.length - codeN;
-  const otherN = eligible.filter((s) => (s.variant === "code" ? !s.task : s.task === "other")).length;
+  const otherN = fresh.length - eligible.length;
   const all = flag("all");
   const MAX = 300; // without --all: one run up to the server's hourly import budget (300 per device)
   const perHour = Math.min(300, Math.max(1, Number(opt("per-hour")) || 300)); // only used if the server has no batch endpoint
@@ -364,7 +411,7 @@ export async function run({ opt, rest, deps, out }) {
   console.error(`  already sent earlier: ${sessions.length - fresh.length}`);
   console.error(`  coding sessions (in a git repo, outcome checked from git): ${codeN}`);
   console.error(`  everyday sessions (no git repo; task type only, outcome unknown, no weight): ${everydayN}`);
-  console.error(`  of these sent with task type "other" (no keyword match, so the type is not guessed): ${otherN}`);
+  if (otherN) console.error(`  not sent: ${otherN} whose task type could not be told from the first prompt (they answer nothing for others; add --include-other to send them anyway)`);
   if (!batch.length) return 0;
   console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
   console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote (coding sessions only), whether work landed.\nNever sent: prompts, names of people or companies, file or project names, repo names, branch names, commit messages, code, anything you typed. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");

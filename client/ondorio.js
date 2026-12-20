@@ -340,7 +340,29 @@ async function preflight(a) {
   if (MODE !== "off") { // sending the key lets the server time the task if no duration is reported; remember the start locally too
     try { key = (await device()).key; writeJSON(preflightPath, { t: now() }); } catch { /* preflight works without a key */ }
   }
-  return http("GET", "/v1/preflight?" + q, null, key);
+  const r = await http("GET", "/v1/preflight?" + q, null, key);
+  const mine = yourHistory(a, r);
+  if (mine) r.your_history = mine;
+  return r;
+}
+
+// What worked in the user's own sessions on this machine, read from the summary `ondorio import` saved (never uploaded). Small on purpose.
+const historyPath = path.join(path.dirname(cfgPath), "history.json");
+function yourHistory(a, r, file = historyPath) {
+  let h; try { h = JSON.parse(fs.readFileSync(file, "utf8")); } catch { h = null; }
+  const task = a.task_type;
+  if (!h?.rows) return r?.confidence === "none" ? { available: false, how: "Run `npx ondorio import` once (local, sends nothing) to see which models worked in your own past sessions." } : undefined;
+  let rows = h.rows.filter((x) => x.task === task && (!a.variant || x.variant === a.variant));
+  if (!a.variant && rows.length) { const by = {}; for (const x of rows) by[x.variant] = (by[x.variant] || 0) + x.n; const v = Object.entries(by).sort((p, q) => q[1] - p[1])[0][0]; rows = rows.filter((x) => x.variant === v); }
+  const models = rows.filter((x) => x.n >= 3).sort((p, q) => q.n - p.n).slice(0, 3).map((x) => {
+    const o = { model: x.model, harness: x.harness, sessions: x.n };
+    if (x.git_n >= 3) { o.git_checked = x.git_n; o.landed_pct = Math.round((100 * x.committed) / x.git_n); }
+    if (x.med_active_s) o.median_time_s = Math.round(x.med_active_s);
+    if (x.med_out) o.median_output_tokens = Math.round(x.med_out);
+    return o;
+  });
+  if (!models.length) return undefined;
+  return { source: "your own sessions on this machine (a personal summary, not independent evidence; never uploaded)", built: String(h.built || "").slice(0, 10), task_type: task, models };
 }
 
 // ---------- init / uninstall ----------
@@ -471,7 +493,7 @@ const HELP = `ondorio <command>
   preflight <task_type> [stack,comma,list] [size] [--variant=code|normal] [--subtype=<kind>]
   receipt             read a JSON task card from stdin, submit it
   settle [--quiet]    verify pending receipts from git/CI and report
-  import [--json] [--source=claude|codex|all | --chatgpt=<export.zip|folder|conversations.json>] [--since=YYYY-MM-DD] [--exclude=<text>] [--contribute [--all] [--yes]]
+  import [--json] [--source=claude|codex|all | --chatgpt=<export.zip|folder|conversations.json>] [--since=YYYY-MM-DD] [--exclude=<text>] [--no-history] [--contribute [--all] [--yes] [--include-other]]
                       local report on your past Claude Code and Codex sessions (nothing is sent); --contribute shows the anonymous cards and asks first; --all sends everything in batches
   mcp                 run as stdio MCP server
 env: ONDORIO_API, ONDORIO_KEY, ONDORIO_MODE=off|cards, ONDORIO_NO_USAGE=1 (do not read token counts from the local Claude Code log)`;

@@ -5,7 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { classifyPrompt, buildCard } from "../import.js";
+import { classifyPrompt, buildCard, autonomyOf } from "../import.js";
 
 const CLI = path.join(import.meta.dirname, "..", "ondorio.js");
 
@@ -25,6 +25,11 @@ function fixture() {
     line({ type: "user", timestamp: new Date(t0).toISOString(), cwd: repo, message: { content: "fix the crash in TOPSECRET handler" } }),
     line({ type: "assistant", timestamp: new Date(t0 + 300000).toISOString(), message: { id: "m1", model: "claude-sonnet-5-5", usage: { input_tokens: 100, output_tokens: 20000, cache_read_input_tokens: 5 } } }),
     line({ type: "assistant", timestamp: new Date(t0 + 500000).toISOString(), message: { id: "m1", model: "claude-sonnet-5-5", usage: { input_tokens: 100, output_tokens: 20000 } } }),
+    line({ type: "assistant", timestamp: new Date(t0 + 100000).toISOString(), message: { id: "t1", model: "claude-sonnet-5-5", content: [
+      { type: "tool_use", name: "ExitPlanMode", input: { plan: "TOPSECRET plan" } }, { type: "tool_use", name: "Read", input: { file_path: "/x/TOPSECRET.go" } },
+      { type: "tool_use", name: "Grep", input: { pattern: "TOPSECRET" } }, { type: "tool_use", name: "Glob", input: { pattern: "**/*.go" } },
+      { type: "tool_use", name: "Bash", input: { command: "go test ./... # TOPSECRET" } }, { type: "tool_use", name: "Task", input: { prompt: "TOPSECRET" } },
+      { type: "tool_use", name: "Edit", input: { file_path: "/x/a.go" } } ] } }),
   ].join("\n");
   fs.writeFileSync(path.join(dir, "s1.jsonl"), log + "\n");
   // s2: same repo, no keyword match, no commit; s3: outside any git repo
@@ -110,7 +115,7 @@ const runCli = (args, env, input) => new Promise((resolve) => {
   p.on("close", (code) => resolve({ code, out: o, err: e }));
 });
 
-test("--contribute --all sends code and everyday sessions anonymously (unclassified as other) and resumes without duplicates", async () => {
+test("--contribute --all sends code and everyday sessions anonymously (unclassified ones held back) and resumes without duplicates", async () => {
   const home = fixture();
   const { srv, seen, url } = await mockServer();
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: url };
@@ -118,18 +123,22 @@ test("--contribute --all sends code and everyday sessions anonymously (unclassif
   try {
     const r1 = await runCli(args, env);
     assert.equal(r1.code, 0, r1.err);
-    assert.equal(seen.receipts.length, 4);
-    assert.deepEqual(seen.receipts.map((c) => c.task_type).sort(), ["bugfix", "marketing", "other", "writing"]);
+    assert.equal(seen.receipts.length, 3);
+    assert.deepEqual(seen.receipts.map((c) => c.task_type).sort(), ["bugfix", "marketing", "writing"]);
+    assert.match(r1.err, /not sent: 1 whose task type could not be told/);
+    const bug = seen.receipts.find((c) => c.task_type === "bugfix");
+    assert.equal(bug.scope.autonomy, "one-shot"); // one user message
+    assert.deepEqual([...bug.approach].sort(), ["plan-first", "read-before-edit", "subagents", "tests-first"]);
     assert.equal(seen.outcomes.length, 1);
     assert.match(r1.err, /everyday sessions[^\n]*: 2/);
     const payload = JSON.stringify(seen);
     assert.ok(!payload.match(/TOPSECRET|secret-project|hello there|poem|Acme|acme|Globex|outreach|john@/i), "no prompt text, names or addresses are sent");
     const everyday = seen.receipts.filter((c) => c.variant === "normal");
     assert.equal(everyday.length, 2);
-    for (const c of everyday) { assert.equal(c.self_outcome, "unknown"); assert.ok(!c.repo_hash && !c.scope); }
+    for (const c of everyday) { assert.equal(c.self_outcome, "unknown"); assert.ok(!c.repo_hash && !c.scope?.files && !c.approach); assert.equal(c.scope.autonomy, "one-shot"); }
     const r2 = await runCli(args, env);
     assert.equal(r2.code, 0, r2.err);
-    assert.equal(seen.receipts.length, 4, "second run must not resend");
+    assert.equal(seen.receipts.length, 3, "second run must not resend");
     assert.equal(seen.devices, 1);
   } finally { srv.close(); }
 });
@@ -152,7 +161,7 @@ test("batch path: one request carries all cards; a deferral is retried; old serv
     try {
       const r = await runCli(["import", "--contribute", "--all", "--yes", "--gap-ms=0"], { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: url });
       assert.equal(r.code, 0, r.err);
-      assert.equal(seen.receipts.length, 4, JSON.stringify(opts) + r.err);
+      assert.equal(seen.receipts.length, 3, JSON.stringify(opts) + r.err);
       assert.equal(seen.outcomes.length, 1);
       if (!opts.noBatch) assert.ok(seen.batches >= 1);
       else assert.equal(seen.batches, 0);
@@ -187,4 +196,46 @@ test("codex rollouts are imported as codex cards without prompt or path text", a
   assert.equal(card.harness, "codex");
   assert.deepEqual(card.tokens, { in: 600, out: 500, cached: 400 });
   assert.ok(!/SECRETPLAN|Initech/.test(JSON.stringify(card)));
+});
+
+test("--include-other sends the sessions whose task type could not be told", async () => {
+  const home = fixture();
+  const { srv, seen, url } = await mockServer();
+  try {
+    const r = await runCli(["import", "--contribute", "--all", "--yes", "--include-other", "--gap-ms=0"], { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: url });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(seen.receipts.length, 4);
+    assert.ok(seen.receipts.some((c) => c.task_type === "other"));
+  } finally { srv.close(); }
+});
+
+test("autonomy comes from the number of user turns", () => {
+  assert.deepEqual([0, 1, 2, 5, 6, 40].map(autonomyOf), [undefined, "one-shot", "guided", "guided", "interactive", "interactive"]);
+});
+
+test("import saves a local history summary; preflight shows it, and says how to get it when missing", async () => {
+  const home = fixture();
+  const cfg = path.join(home, ".config");
+  const hits = []; const srv = http.createServer((req, res) => { hits.push(req.url); res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ confidence: "none", models: [] })); });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const env = { HOME: home, XDG_CONFIG_HOME: cfg, ONDORIO_API: `http://127.0.0.1:${srv.address().port}`, ONDORIO_MODE: "off" };
+  try {
+    const none = JSON.parse((await runCli(["preflight", "bugfix"], env)).out);
+    assert.equal(none.your_history.available, false);
+    assert.match(none.your_history.how, /npx ondorio import/);
+    const r = await runCli(["import"], env);
+    assert.equal(r.code, 0, r.err);
+    const h = JSON.parse(fs.readFileSync(path.join(cfg, "ondorio", "history.json"), "utf8"));
+    assert.ok(h.rows.length >= 3 && h.rows.every((x) => x.model && x.n >= 1));
+    assert.ok(!/TOPSECRET|secret-project|Acme/i.test(JSON.stringify(h)), "history holds aggregates only");
+    // a model with >= 3 sessions appears; thinner ones do not
+    h.rows.push({ harness: "claude-code", variant: "code", task: "refactor", model: "claude-sonnet-5-5", n: 8, git_n: 6, committed: 5, med_active_s: 600, med_out: 12000 },
+                { harness: "claude-code", variant: "code", task: "refactor", model: "thin-model", n: 2, git_n: 0, committed: 0 });
+    fs.writeFileSync(path.join(cfg, "ondorio", "history.json"), JSON.stringify(h));
+    const mine = JSON.parse((await runCli(["preflight", "refactor"], env)).out).your_history;
+    assert.equal(mine.models.length, 1);
+    assert.deepEqual(mine.models[0], { model: "claude-sonnet-5-5", harness: "claude-code", sessions: 8, git_checked: 6, landed_pct: 83, median_time_s: 600, median_output_tokens: 12000 });
+    assert.match(mine.source, /never uploaded/);
+    assert.ok(!/history/.test(JSON.stringify(hits)), "history is read locally, never sent");
+  } finally { srv.close(); }
 });
