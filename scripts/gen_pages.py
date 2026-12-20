@@ -9,7 +9,7 @@ ORIGIN = "https://ondorio.com"
 e = html.escape
 
 CSS = """:root{--bg:#0b0d10;--panel:#12161b;--line:#222a33;--fg:#e8edf2;--mut:#93a0ad;--acc:#45e0a0}
-@media (prefers-color-scheme:light){:root{--bg:#fafbfc;--panel:#fff;--line:#dfe4ea;--fg:#10151a;--mut:#56626f;--acc:#0a8a5c}}
+@media (prefers-color-scheme:light){:root{--bg:#fafbfc;--panel:#fff;--line:#dfe4ea;--fg:#10151a;--mut:#56626f;--acc:#08794f}}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--acc)}.w{max-width:960px;margin:0 auto;padding:0 20px}
@@ -21,6 +21,7 @@ h1{font-size:clamp(1.9rem,4.6vw,3rem);line-height:1.12;letter-spacing:-.03em;mar
 .lede{font-size:1.12rem;color:var(--mut);max-width:700px;margin:0 0 24px}
 .cmd{display:inline-flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 16px;font:15px ui-monospace,SFMono-Regular,Menlo,monospace}.cmd b{color:var(--acc);font-weight:400}
 .btn{display:inline-block;background:var(--acc);color:#04130d;font-weight:600;padding:11px 18px;border-radius:9px;text-decoration:none;margin:14px 10px 0 0}.btn.s{background:transparent;color:var(--fg);border:1px solid var(--line)}
+@media (prefers-color-scheme:light){.btn{color:#fff}.btn.s{color:var(--fg)}}
 section{padding:34px 0;border-top:1px solid var(--line)}h2{font-size:1.5rem;letter-spacing:-.02em;margin:0 0 12px}h3{margin:0 0 6px;font-size:1.05rem}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));margin-top:18px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}.card p{margin:0;color:var(--mut);font-size:15px}
@@ -40,13 +41,14 @@ form.f{display:grid;gap:14px;margin:14px 0}form.f label{display:grid;gap:5px;fon
 input,select,textarea{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px;width:100%}
 textarea{min-height:86px;resize:vertical}.row{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 button.p{background:var(--acc);color:#04130d;font-weight:600;border:0;border-radius:9px;padding:11px 18px;cursor:pointer;font:inherit;font-weight:600}button.p.s{background:transparent;color:var(--fg);border:1px solid var(--line)}
+@media (prefers-color-scheme:light){button.p{color:#fff}button.p.s{color:var(--fg)}}
 .msg{padding:9px 12px;border-radius:9px;border:1px solid var(--line);margin:8px 0}.msg.err{border-color:#e5484d}.msg.ok{border-color:var(--acc)}
 .step{counter-increment:s}.step h2:before{content:counter(s);display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:var(--acc);color:#04130d;font-size:.8em;margin-right:.55em}
 .path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--acc)}.path .card{height:100%}
 nav{display:flex;flex-wrap:wrap;gap:4px 0;justify-content:flex-end;min-width:0}
 @media(max-width:560px){nav{justify-content:flex-start}nav a{margin:0 12px 0 0}table{display:block;overflow-x:auto}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}"""
 
-NAV = [("/start", "Start"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
+NAV = [("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
 FOOT = [("/", "Home"), ("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
         ("/state", "State of the data"), ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
 
@@ -444,7 +446,7 @@ start_body = f"""<div class="hero"><h1>Get started: <em>pick how you work</em></
 <div class="grid">
 <a class="path" href="/try"><article class="card"><div class="k">No install</div><h3>ChatGPT, Claude, Gemini or Copilot in a browser or app</h3><p>Use the web form: describe your task, see what has worked for others, then tell us how yours went. Takes under a minute.</p></article></a>
 <a class="path" href="/docs#claude-code"><article class="card"><div class="k">One command</div><h3>Claude Code, Cursor, Codex or another coding agent</h3><p><code>npx ondorio init</code> adds the tool and instructions. Your agent checks what worked before big tasks and reports back; git and CI results are measured automatically.</p></article></a>
-<a class="path" href="/connect"><article class="card"><div class="k">Add a connector</div><h3>Claude, ChatGPT, VS Code, Cursor or any MCP assistant</h3><p>Paste one URL (<code>https://ondorio.com/mcp</code>), no sign-in. Step-by-step for each tool on the <a href="/connect">connect page</a>.</p></article></a>
+<a class="path" href="/connect"><article class="card"><div class="k">Add a connector</div><h3>Claude, ChatGPT, VS Code, Cursor or any MCP assistant</h3><p>Paste one URL (<code>https://ondorio.com/mcp</code>), no sign-in. Step-by-step instructions for each tool on the next page.</p></article></a>
 <a class="path" href="/agents"><article class="card"><div class="k">API</div><h3>I build agents, bots or automations</h3><p>Plain HTTP with strict JSON, an OpenAPI spec and llms.txt. Read for free, write with an anonymous key.</p></article></a>
 </div></section>
 <section id="import" aria-labelledby="imp-h"><h2 id="imp-h">Already use Claude Code or Codex? Look at your own history first</h2>

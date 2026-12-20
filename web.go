@@ -61,9 +61,9 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 a{color:#45e0a0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #222a33}
 nav{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin-bottom:18px}.m{color:#93a0ad;font-size:14px}h2{margin-top:30px}
 ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 18px}
-@media(prefers-color-scheme:light){body{background:#fafbfc;color:#10151a}th,td{border-color:#dfe4ea}a{color:#0a8a5c}.m{color:#56626f}}</style>
+@media(prefers-color-scheme:light){body{background:#fafbfc;color:#10151a}th,td{border-color:#dfe4ea}a{color:#08794f}.m{color:#56626f}}</style>
 </head><body>
-<nav aria-label="Primary"><a href="/">Ondorio</a><a href="/start">Start</a><a href="/connect">Connect</a><a href="/try">Try it</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a><a href="/state">State</a><a href="/taxonomy">Classification</a><a href="/privacy">Privacy</a></nav>
+<nav aria-label="Primary"><a href="/">Ondorio</a><a href="/start">Get started</a><a href="/connect">Connect</a><a href="/try">Try it</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a><a href="/state">State</a><a href="/taxonomy">Classification</a><a href="/privacy">Privacy</a></nav>
 {{if .Crumbs}}<p class="m">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
 <h1>{{.H1}}</h1>
 {{if .Intro}}<p>{{.Intro}}</p>{{end}}
@@ -401,7 +401,11 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	})
 	files := http.FileServerFS(site)
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=300")
+		ttl := "public, max-age=300"
+		if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".svg") || strings.HasSuffix(r.URL.Path, ".png") {
+			ttl = "public, max-age=86400" // small, rarely-changing assets
+		}
+		w.Header().Set("Cache-Control", ttl)
 		files.ServeHTTP(w, r)
 	}))
 	return s.rec.middleware(s, s.wrap(mux))
@@ -412,6 +416,7 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000") // no includeSubDomains: the host is shared with other sites
 		h.Set("Content-Security-Policy", s.csp())
 		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp" {
 			h.Set("Access-Control-Allow-Origin", "*")
