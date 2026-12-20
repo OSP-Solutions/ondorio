@@ -306,7 +306,7 @@ func (s *Store) categories(minN int) (tasks, subs []catCount) {
 			col, group = "r.subtype", "r.variant, r.task_type, r.subtype"
 		}
 		rs, err := s.db.Query(`SELECT r.variant, r.task_type, `+col+` FROM receipt r `+
-			`WHERE `+map[bool]string{true: "r.subtype != ''", false: "1=1"}[sub]+` GROUP BY `+group+
+			`WHERE r.status='ok' AND `+map[bool]string{true: "r.subtype != ''", false: "1=1"}[sub]+` GROUP BY `+group+
 			` HAVING COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id))>=? LIMIT 2000`, minN)
 		if err != nil {
 			return nil

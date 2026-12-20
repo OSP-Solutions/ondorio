@@ -286,7 +286,7 @@ func (s *Server) hSitemap(w http.ResponseWriter, r *http.Request) {
 	for _, p := range []string{"/start", "/connect", "/state", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/llms.txt", "/llms-full.txt", "/design.md"} {
 		urls = append(urls, u{o + p, ""})
 	}
-	tasks, subs := s.st.categories(s.cfg.MinN)
+	tasks, subs := s.publishedCells()
 	for _, c := range tasks {
 		urls = append(urls, u{o + infoFor(c.Variant).base + "/" + c.Task, lm})
 	}
@@ -454,4 +454,30 @@ func hAgentCard(w http.ResponseWriter, r *http.Request) {
 			skill("classify", "Classify", "Suggest mode, task type and scope for a one-sentence task description.", "classification"),
 		},
 	})
+}
+
+// publishedCells lists the cells whose public page actually renders: the category has enough independent contributors AND at least
+// one model clears the minimum (the same test hCell applies), so the sitemap and /state never promise a page that returns 404.
+func (s *Server) publishedCells() (tasks, subs []catCount) {
+	ct, cs := s.st.categories(s.cfg.MinN)
+	has := func(c catCount) bool {
+		v, e := s.doLeaderboard(lbQuery{Variant: c.Variant, Task: c.Task, Subtype: c.Subtype, Period: "90d"})
+		if e != nil {
+			return false
+		}
+		m, _ := v.(map[string]any)
+		ms, _ := m["models"].([]ModelRow)
+		return len(ms) > 0
+	}
+	for _, c := range ct {
+		if has(c) {
+			tasks = append(tasks, c)
+		}
+	}
+	for _, c := range cs {
+		if has(c) {
+			subs = append(subs, c)
+		}
+	}
+	return
 }

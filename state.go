@@ -20,10 +20,10 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	q(&contributors, `SELECT COUNT(DISTINCT device_id) FROM receipt WHERE status='ok'`)
 	q(&taskTypes, `SELECT COUNT(*) FROM (SELECT 1 FROM receipt WHERE status='ok' GROUP BY variant, task_type)`)
 
-	tasks, _ := s.st.categories(s.cfg.MinN)
+	tasks, _ := s.publishedCells()
 	var groups []group
 	for _, vi := range variantInfos {
-		g := group{Title: modeLabel(vi.variant) + ": task types with results", Desc: fmt.Sprintf("Each has at least %d independent contributors.", s.cfg.MinN)}
+		g := group{Title: modeLabel(vi.variant) + ": task types with results", Desc: fmt.Sprintf("Each has at least one model reported by %d or more independent contributors.", s.cfg.MinN)}
 		for _, c := range tasks {
 			if c.Variant == vi.variant {
 				g.Links = append(g.Links, link{Label: humanize(c.Task), URL: vi.base + "/" + c.Task})

@@ -37,3 +37,38 @@ func TestContactAndRegisterHint(t *testing.T) {
 		t.Fatalf("register hint missing: %d %v", code, dev)
 	}
 }
+
+// A category can have enough contributors while no single model does. Its page 404s, so the sitemap and /state must not list it.
+func TestSitemapAndStateOnlyListRenderablePages(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	for _, m := range []string{"model-a", "model-b", "model-c"} { // 3 independent devices, 3 different models
+		post(t, ts.URL+"/v1/receipts", register(t, ts.URL), codeCard("dedupe", "2-3", "20-99", m))
+	}
+	if ct, _ := s.st.categories(3); len(ct) != 1 {
+		t.Fatalf("setup: want the category to count 3 contributors, got %v", ct)
+	}
+	if tasks, subs := s.publishedCells(); len(tasks)+len(subs) != 0 {
+		t.Fatalf("no model has 3 contributors yet, nothing should be published: %v %v", tasks, subs)
+	}
+	if code, _, _ := get(t, ts.URL+"/code/refactor", googlebot); code != 404 {
+		t.Fatalf("page should 404, got %d", code)
+	}
+	_, sm, _ := get(t, ts.URL+"/sitemap.xml", googlebot)
+	if strings.Contains(sm, "/code/refactor") {
+		t.Error("sitemap lists a page that 404s")
+	}
+	_, st, _ := get(t, ts.URL+"/state", googlebot)
+	if !strings.Contains(st, "no task type has results yet") {
+		t.Errorf("/state should not claim results: %s", st[:min(len(st), 600)])
+	}
+	for i := 0; i < 2; i++ { // two more devices on model-a: 3 independent contributors for one model
+		post(t, ts.URL+"/v1/receipts", register(t, ts.URL), codeCard("dedupe", "2-3", "20-99", "model-a"))
+	}
+	if code, _, _ := get(t, ts.URL+"/code/refactor", googlebot); code == 200 {
+		_, sm, _ = get(t, ts.URL+"/sitemap.xml", googlebot)
+		if !strings.Contains(sm, "/code/refactor") {
+			t.Error("a page that renders must be in the sitemap")
+		}
+	}
+}

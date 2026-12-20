@@ -107,14 +107,17 @@ func (s *Server) hMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Method {
 	case "initialize":
+		s.rec.noteMCP("initialize", true)
 		writeJSON(w, 200, rpcResult(req.ID, map[string]any{
 			"protocolVersion": "2025-03-26",
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "ondorio", "title": "Ondorio", "version": version},
 		}))
 	case "ping":
+		s.rec.noteMCP("ping", true)
 		writeJSON(w, 200, rpcResult(req.ID, map[string]any{}))
 	case "tools/list":
+		s.rec.noteMCP("tools/list", true)
 		writeJSON(w, 200, rpcResult(req.ID, map[string]any{"tools": tools}))
 	case "tools/call":
 		var p struct {
@@ -129,14 +132,26 @@ func (s *Server) hMCP(w http.ResponseWriter, r *http.Request) {
 			p.Args = json.RawMessage("{}")
 		}
 		v, e := s.callTool(r, p.Name, p.Args)
+		s.rec.noteMCP("tools/call:"+knownToolName(p.Name), e == nil)
 		if e != nil {
 			writeJSON(w, 200, rpcResult(req.ID, toolText(map[string]any{"kind": "ondorio.error", "error": e.Msg}, true)))
 			return
 		}
 		writeJSON(w, 200, rpcResult(req.ID, toolText(v, false)))
 	default:
+		s.rec.noteMCP("other-method", false)
 		writeJSON(w, 200, rpcError(req.ID, -32601, "method not found"))
 	}
+}
+
+// knownToolName returns the tool name if it is one of ours, so metrics never carry caller-chosen text.
+func knownToolName(n string) string {
+	for _, t := range tools {
+		if t["name"] == n {
+			return n
+		}
+	}
+	return "unknown"
 }
 
 func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (any, *apiErr) {

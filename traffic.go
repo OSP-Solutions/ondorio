@@ -527,3 +527,30 @@ func (r *Recorder) run(retentionDays int) {
 }
 
 var _ = sql.ErrNoRows
+
+// noteMCP counts one MCP call by what it did, not just that POST /mcp returned 200 (a failed tool call is still HTTP 200). The label is
+// built only from fixed method names and our own tool names, so it carries nothing a caller typed. It appears in the admin path table as
+// "mcp:<method>[:<tool>]" with outcomes 2xx (worked) and reject (the tool returned an error).
+func (r *Recorder) noteMCP(label string, ok bool) {
+	now := time.Now()
+	hour := now.Unix() / 3600
+	path, bucket := "mcp:"+label, "2xx"
+	if !ok {
+		bucket = "reject"
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps := r.pathSet[hour]
+	if ps == nil {
+		ps = map[string]bool{}
+		r.pathSet[hour] = ps
+	}
+	if !ps[path] {
+		if len(ps) >= pathCapPerHour {
+			path = overflowPath
+		} else {
+			ps[path] = true
+		}
+	}
+	r.paths[[3]any{hour, path, bucket}]++
+}

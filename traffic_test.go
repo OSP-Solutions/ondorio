@@ -293,3 +293,36 @@ func TestChannelsRefAndReferrer(t *testing.T) {
 		t.Fatalf("unexpected channels (healthz/direct must not count): %v", got)
 	}
 }
+
+func TestMCPCallsAreCountedByToolAndResult(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	rpc := func(body string) { call(t, "POST", ts.URL+"/mcp", "", body) }
+	rpc(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	rpc(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	rpc(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ondorio_receipt","arguments":{}}}`) // no key: a tool error, still HTTP 200
+	rpc(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ondorio_classify","arguments":{"text":"fix a bug"}}}`)
+	rpc(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"SECRET-caller-text","arguments":{}}}`)
+	s.rec.flush()
+	got := map[string]int{}
+	rs, err := s.st.db.Query(`SELECT path||'/'||outcome, SUM(requests) FROM tr_path WHERE path LIKE 'mcp:%' GROUP BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rs.Next() {
+		var k string
+		var n int
+		rs.Scan(&k, &n)
+		got[k] = n
+	}
+	for k, want := range map[string]int{"mcp:initialize/2xx": 1, "mcp:tools/list/2xx": 1, "mcp:tools/call:ondorio_receipt/reject": 1, "mcp:tools/call:ondorio_classify/2xx": 1, "mcp:tools/call:unknown/reject": 1} {
+		if got[k] != want {
+			t.Errorf("%s: got %d want %d (all: %v)", k, got[k], want, got)
+		}
+	}
+	for k := range got {
+		if strings.Contains(k, "SECRET") {
+			t.Errorf("caller text leaked into metrics: %s", k)
+		}
+	}
+}
