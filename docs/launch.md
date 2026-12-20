@@ -4,6 +4,10 @@ One-off launch material. Nothing here is posted automatically; post under your o
 
 ---
 
+## Outreach status 2026-12-20: closed
+
+Previous outreach is closed as done: Show HN (restricted for new accounts), Reddit (r/ClaudeAI held by the mod bot, r/mcp and r/MCPservers drafted; posts also removed by Reddit's filters), Moltbook (daily outreach stopped; the daily task now only watches replies). Drafts stay in docs/reddit-drafts.md for reference. Listings (official MCP registry, Glama, Smithery, PulseMCP, mcp.so) and awesome-mcp PR #23778 remain. A new approach is being decided; do not post to these channels again until it is.
+
 ## Update 2026-12-20: Show HN is restricted for now
 
 HN replied that Show HNs are temporarily restricted because of a large influx, mostly from accounts new to the site, and suggested getting to know the community first (guidelines, newswelcome, showhn). So the Tue 22 Dec Show HN is off. Do not try to work around it (second account, reposting, asking friends to vote): it breaks the guidelines and would burn the account.

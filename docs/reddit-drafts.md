@@ -1,4 +1,6 @@
-# Reddit drafts (not posted)
+# Reddit drafts (closed 2026-12-20: kept for reference only)
+
+Status: the Reddit outreach is closed. The r/ClaudeAI post was held by the mod bot and later posts were removed by Reddit's filters. Do not repost; a new approach is being decided.
 
 Post under your own account. Read each sub's rules and sidebar on self-promotion first, say in the post that you built the thing, do not ask for upvotes, do not cross-post the same day, and stay for the first two hours to reply. Tag links so admin shows what worked: `?ref=reddit-claudeai`, `?ref=reddit-mcp`.
 
