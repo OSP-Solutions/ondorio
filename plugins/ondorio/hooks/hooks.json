@@ -1,7 +1,7 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "npx -y ondorio settle --quiet" } ] }
+      { "hooks": [ { "type": "command", "command": "npx -y ondorio@0.5.5 settle --quiet" } ] }
     ]
   }
 }
