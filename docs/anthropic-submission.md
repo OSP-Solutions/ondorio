@@ -1,4 +1,6 @@
-# Anthropic directory submissions: prepared answers (not submitted)
+# Anthropic directory submissions: prepared answers
+
+Status: both submitted by the maker on 2026-12-20 (MCP connector `ondorio` and plugin bundle `plugins/ondorio`). Waiting for the automatic scan and any human review; escalations: mcp-review@anthropic.com. After approval the plugin's "unregistered server" warning should clear. Do not change the plugin folder or the tool schemas on `main` casually while review is open: a new commit can restart validation.
 
 Two separate submissions at https://claude.ai/directory/manage ("Submit new"): the **MCP connector** (remote server) and the **Plugin bundle**. Anthropic says to submit the server as a connector even when a plugin points at it. Requirements read from claude.com/docs (connectors/building/submission, review-criteria, plugins/submit, plugins pre-submission checklist) on 2026-12-20. I could not read the connector authentication, testing, verification or after-publishing pages; check them in the portal.
 
