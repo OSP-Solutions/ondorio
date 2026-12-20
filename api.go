@@ -597,7 +597,7 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 			"match": nil, "models": []ModelRow{}, "recommended": nil,
 			"approaches": []TagRow{}, "pitfalls": []TagRow{}, "confidence": "none",
 			"sample": map[string]any{"receipts": 0, "verified": 0},
-			"note":   "No usable data for this kind of work yet (Ondorio is new). Proceed with your own judgement, then record a receipt: it is how this answer gets better.",
+			"note":   "No usable data for this kind of work yet (Ondorio is new). Proceed with your own judgement. Receipts recorded for finished tasks are how this answer improves.",
 		}), nil
 	})
 }
