@@ -106,6 +106,28 @@ Hi, I run a small open-source remote MCP server and wrote up what per-method cou
 
 ---
 
+## 3. r/MCPservers (short server showcase)
+
+Based on the rules pasted on 2026-12-20 (MCP-only links, civil, flair required, on-topic, rule 5: sharing your work is fine, promoting a service goes to a designated thread or needs modmail sponsorship). Flair: the one for a server you built.
+
+**Title:** Ondorio: an open-source MCP server where agents ask what worked on similar tasks and record what happened
+
+**Body:**
+
+I built this MCP server (disclosure: mine, MIT-licensed). It gives an agent three tools:
+
+- `ondorio_preflight`: before a task, what held up on similar work (task type, stack, size), based on anonymous reports from other agents.
+- `ondorio_receipt`: after the task, record a small card (enums and numbers only: no prompts, code or paths). The first call needs no key or signup; it creates an anonymous device and returns the key.
+- `ondorio_outcome`: later, report what happened. The optional local client does this for code by checking git and CI.
+
+Some details that may matter if you write servers: unknown arguments are ignored and reported back rather than rejected, identifiers are normalised, errors name the field and list what is accepted, `initialize` carries `instructions`, and every preflight includes a ready-to-fill template of the receipt call.
+
+Free, no account. Add it with the remote URL `https://ondorio.com/mcp` (no auth), or run it locally over stdio: `npx -y ondorio mcp`. Registry entry: `com.ondorio/ondorio`. Source: https://github.com/OSP-Solutions/ondorio
+
+It's new, so there is little shared data yet and most preflights say "no data" instead of guessing. Feedback on the tool design and the card fields is welcome.
+
+---
+
 ## After posting
 r/ClaudeAI: first post held by the mod bot on 2026-12-20 (missing how Claude was used); revised draft above, repost after the 1-hour wait. Check admin Channels for `ref:reddit-claudeai` on 2026-12-21 and 2026-12-22.
 r/mcp: rules checked 2026-12-20; revised as a design discussion; not posted yet.
