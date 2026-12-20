@@ -6,51 +6,56 @@ Numbers in `[brackets]` are yours to fill: run `npx ondorio import --exclude=<wo
 
 ---
 
-## 1. r/ClaudeAI (ask for users and contributors)
+## 1. r/ClaudeAI (Showcase, revised after the mod bot's removal)
 
-Written against the sub's 12 rules (read 2026-12-20). The one that decides the shape is **rule 7, "Showcase your project in a way that helps educate and inspire others"**: so the post teaches something first (how to check whether an agent's work actually held up, and where that goes wrong) and the ask for users and contributors comes second and stays modest. Rule by rule:
+**What happened:** the first version was held by the mod bot under the updated rule 7 (announcement: https://www.reddit.com/r/ClaudeAI/comments/1qe5wtt/rule_7_is_getting_a_glowup_less_spam_more_how_the/). Its decision: the method was useful but the post was mainly a tool promo, and it lacked **how Claude was used to build the project**. The checklist it applies, and where this version meets each item:
 
-- **7 (showcase):** the method and its pitfalls are the content; the tool is how you try it.
-- **2 relevant / 3 constructive:** about Claude Code work, no jabs at anyone, no competitor comparison (rule 6 would demand evidence).
-- **9 flair:** pick the project/showcase flair the sub offers when you submit.
-- **10 upvotes:** no asks, no sharing the link to get votes.
-- **11 stay grounded:** no claims beyond what exists: it says plainly there is little shared data yet and that nothing ranks models.
-- **12 Reddit-compliant:** it discloses you built it; Reddit's own rules expect self-promotion to be a small share of your activity, so if this account mostly posts about Ondorio, comment on other people's threads first. Do not cross-post it the same day.
-- **4 megathreads:** this is not a performance or bug complaint, so a normal post is right. If a moderator removes it or points you to a projects thread, repost there; don't argue.
+| Requirement | Where |
+|---|---|
+| Says you built it | first line |
+| Says it was built with Claude Code (or for Claude) | first line + "How I built it" |
+| Clear description of what was built, how Claude Code helped, and what the product does | the three sections |
+| Says it is free to try and shows how | "Try it" |
+| Minimal marketing language | plain wording, no superlatives, limits stated |
+| No affiliate or referral links (a project link is fine) | one repo link, one site link; the `?ref=` tag is a plain analytics tag, remove it if you prefer |
+| No job-seeking or resume content | none |
 
-**Title:** How I check whether Claude Code's work actually held up (git, not vibes), and a free tool to try it on your own history
+Repost only after the hour the bot asks you to wait. Fill in the two `[bracketed]` facts about how you worked with Claude Code: only you know them, and the mods want specifics, so keep them true.
+
+**Flair:** the Showcase / project flair.
+
+**Title:** I built Ondorio with Claude Code: a free tool that checks whether Claude Code's work was still there a week later
 
 **Body:**
 
-I wanted to know which model and which way of working gives me changes that are still there a week later, not just sessions that felt good. Here is the method, what it can and cannot tell you, and the free tool I built around it. Disclosure: I'm the developer.
+I built Ondorio with Claude Code, and it is free to try. It's a small open-source (MIT) tool that reads the Claude Code session logs you already have, asks git what happened to the work afterwards, and prints a local report. Below: what it does, how Claude Code built it, and how to try it.
 
-**The method (you can do this by hand)**
-1. Claude Code keeps session logs in `~/.claude/projects`. Each has a model, timestamps, token counts and the working directory.
-2. Ask git, in that directory, what happened around the session: did a commit land, is it still reachable from your main branch a week later, was it reverted, how much of what it added is still attributed to it two weeks on (`git blame` at that snapshot).
-3. Group by model and task type. Tiny cells are noise; show the n next to every figure.
+**What it does**
+- `npx ondorio import` reads `~/.claude/projects` on your machine and, for each session, asks git whether a commit landed, whether it is still on your main branch a week later and not reverted, and (for work two weeks old) how much of the lines it added `git blame` still attributes to it. It prints a report by model and task type. It sends nothing.
+- Optionally, `--contribute` previews anonymous cards (enums and numbers: task type, model, size buckets, git-checked outcome; no prompts, code, paths or repo names) and asks before sending. The service combines many people's cards, so results can be split by task type, which one person's history cannot. A result is only published once 3 independent contributors report on one model.
+- Agents can also ask it before a task what has held up on similar work, over MCP or plain HTTP.
 
-**Pitfalls I hit**
-- *Counting deleted lines overstates rewriting* in busy files, because it counts every removed line, not only yours. Blame at a fixed snapshot is fairer.
-- *Squash-merges and unmerged branches* hide the original commit, so "unknown" must never be counted as "lost".
-- *Model and task are tangled*: you give the hard jobs to one model and the quick ones to another, so a table of "landed work by model" ranks your habits, not the models.
-- *"No commit" is not failure*: many good sessions end with an answer.
+**How I built it with Claude Code**
+- Claude Code wrote nearly all of the code: a Go server with SQLite (one static binary), a zero-dependency Node client, the importer, the MCP server and the website generator. [Add: how you worked, e.g. you wrote the product decisions and acceptance criteria, Claude Code implemented, and you reviewed diffs and ran the publishing yourself.]
+- It ran the tests in Docker after each change (Go tests plus the client's tests), which kept the many changes safe. The importer's git checks are tested against throwaway repos with backdated commits that Claude Code generated.
+- It analysed the production database for me and found real problems from it: a sitemap listing pages that returned 404, an MCP server that agents called but never posted to because strict input validation rejected capitalised model names and stray fields, and a measurement that overstated "rewritten" in busy files. Each became a fix with a test.
+- [Add one thing that went wrong or surprised you, e.g. where Claude Code needed correcting; the mods ask for how it helped, and honest limits make it more useful.]
+- The tool is also used on its own repo: Claude Code's sessions on this project post anonymous receipts to it.
 
-**The tool** (Ondorio, free, MIT): `npx ondorio import` does the above on your machine and prints a report. It sends nothing. Skip projects with `--exclude=<folder>`.
+**Try it (free, no account, nothing leaves your machine by default)**
 
-**If you want to help, and only if you're comfortable:** the point of the project is to combine many people's results by task type, which one person's history cannot do.
-- `--contribute` shows the exact anonymous cards first and asks before sending: enums and numbers only (task type, model, size buckets, rounded date, git-checked outcomes, a salted hash of the repo remote). No prompts, code, paths, repo names or commit messages.
-- A result is published only when at least 3 independent contributors report on one model, and imported history carries no weight until git evidence confirms it.
-- `npx ondorio me` shows what happened to your own data: which receipts count and why not.
+    npx ondorio import                      # local report only
+    npx ondorio import --exclude=work-repo  # leave projects out
 
-State of things: it's new and there is almost no shared data yet, so most questions get "no data" rather than a guess; https://ondorio.com/state shows the exact counts. I'd value feedback on three things: is any field in the card something you wouldn't send, what would make you run it, and are the task types (https://ondorio.com/taxonomy) sensible?
+To help, and only if you're comfortable: `--contribute` (shows the exact cards first), or `npx ondorio init --hooks` in a project so later sessions report automatically. `npx ondorio me` shows what happened to your own data. It's new and there is almost no shared data yet, so most questions get "no data" rather than a guess: https://ondorio.com/state shows the real counts. I'd appreciate feedback on anything in the card you wouldn't send, and on the task types (https://ondorio.com/taxonomy).
 
-Repo: https://github.com/OSP-Solutions/ondorio · trust model and its limits: https://ondorio.com/trust?ref=reddit-claudeai
+Repo (MIT): https://github.com/OSP-Solutions/ondorio · site and trust model: https://ondorio.com/trust?ref=reddit-claudeai
 
 **Replies to have ready**
 - "What exactly is sent?" Only the card `--contribute` previews, after you say yes. https://ondorio.com/privacy
 - "Isn't this gameable?" Possible but costly: 3 independent contributors (the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, imported history has no weight without git evidence. https://ondorio.com/trust
-- "Show me the data." Little yet, and the post says so.
-- "Is this just an ad?" Say plainly: the method works without the tool, the tool is free and open, and you are asking for feedback.
+- "Show me the data." Little yet; the post says so.
+- "How much did Claude Code really do?" Answer with your real split; do not overstate.
 
 ---
 
@@ -84,7 +89,7 @@ Remote server: `https://ondorio.com/mcp` (no auth) · or `npx -y ondorio mcp` ·
 ---
 
 ## After posting
-r/ClaudeAI: posted 2026-12-20 (URL: add here). Check admin Channels for `ref:reddit-claudeai` on 2026-12-21 and 2026-12-22.
+r/ClaudeAI: first post held by the mod bot on 2026-12-20 (missing how Claude was used); revised draft above, repost after the 1-hour wait. Check admin Channels for `ref:reddit-claudeai` on 2026-12-21 and 2026-12-22.
 r/mcp: not posted yet.
 
 Paste the URLs here and I will record them in docs/launch.md and check admin Channels for `ref:reddit-claudeai` / `ref:reddit-mcp` the next day.
