@@ -4,6 +4,16 @@ One-off launch material. Nothing here is posted automatically; post under your o
 
 ---
 
+## Update 2026-12-20: Show HN is restricted for now
+
+HN replied that Show HNs are temporarily restricted because of a large influx, mostly from accounts new to the site, and suggested getting to know the community first (guidelines, newswelcome, showhn). So the Tue 22 Dec Show HN is off. Do not try to work around it (second account, reposting, asking friends to vote): it breaks the guidelines and would burn the account.
+
+Revised order:
+1. **Now (no HN dependency):** r/ClaudeAI and r/mcp posts (read each sub's self-promo rules first, disclose that you built it), the data story (below) on dev.to or your own blog, the awesome-mcp PR, directory listings already done. Use `?ref=` tags so admin shows what works.
+2. **Product Hunt:** the plan below waits for "Show HN has run"; that condition no longer holds. Launch it on its own once the Reddit/data-story round shows which questions people ask.
+3. **HN later, if you want it:** comment and submit things you actually find interesting for a few weeks, then post Show HN when the restriction lifts. The `import` report (`npx ondorio import`) is the strongest Show HN angle: it works without trusting the service.
+4. **Product work meanwhile:** the biggest gap is real receipts, not reach. Check the admin MCP card in a day or two before spending more on distribution.
+
 ## Show HN: final paste-ready text (draft, not posted)
 
 Timing: today is Saturday. Best slot is Tue-Thu about 8-10am US Eastern (next: Tue 22 Dec). Weekends work but get less traffic. Be free for the first 2 hours.
