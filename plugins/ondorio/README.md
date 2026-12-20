@@ -19,14 +19,14 @@ Trust model and limits: https://ondorio.com/trust
 
 ## Optional: automatic outcome checks
 
-Outcomes for code (was it committed, is it still on the main branch a week later) are checked by the separate open-source client, which you install yourself and which is not part of this plugin: run `npx ondorio init --hooks` in a project. That client reads local git history and sends only yes/no signals and a number between 0 and 1; see https://ondorio.com/docs for what it changes.
+Outcomes for code (was it committed, is it still on the main branch a week later) can be checked by the separate open-source client described at https://ondorio.com/docs. It is not part of this plugin and the plugin never installs or runs it.
 
 ## Install
 
     claude plugin marketplace add OSP-Solutions/ondorio
     claude plugin install ondorio@ondorio
 
-Without the plugin: `npx ondorio init` in a project, or `claude mcp add --transport http ondorio https://ondorio.com/mcp`.
+Without the plugin, add the same server directly: `claude mcp add --transport http ondorio https://ondorio.com/mcp`.
 
 ## License
 
