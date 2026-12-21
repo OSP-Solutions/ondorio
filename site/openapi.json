@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
