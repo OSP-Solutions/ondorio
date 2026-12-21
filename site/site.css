@@ -60,7 +60,7 @@ button.p{background:var(--accent);color:var(--on-accent);font-weight:600;border:
 .callout{background:var(--info-soft);border:1px solid var(--border);border-left:4px solid var(--info);border-radius:var(--r-card);padding:var(--s3) var(--s4);margin:var(--s4) 0;font-size:15px}
 .callout>:first-child{margin-top:0}.callout>:last-child{margin-bottom:0}.callout.warn{background:var(--warn-soft);border-left-color:var(--warn)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-.skip{border-radius:var(--r-ctl)}
+.skip{border-radius:var(--r-ctl)}.locked{opacity:.45;pointer-events:none;user-select:none}.ferr{color:var(--danger);font-size:var(--fs-13)}input[aria-invalid=true]{border-color:var(--danger)}button[disabled]{opacity:.6;cursor:progress}
 /* interval bar: a point and its 95% interval on a shared 0-100% axis */
 .ib{position:relative;height:10px;border-radius:var(--r-pill);background:var(--surface-2);border:1px solid var(--border);margin:var(--s2) 0}
 .ib-range{position:absolute;top:1px;bottom:1px;border-radius:var(--r-pill);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}

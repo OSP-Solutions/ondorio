@@ -70,7 +70,7 @@ button.p{background:var(--accent);color:var(--on-accent);font-weight:600;border:
 .callout{background:var(--info-soft);border:1px solid var(--border);border-left:4px solid var(--info);border-radius:var(--r-card);padding:var(--s3) var(--s4);margin:var(--s4) 0;font-size:15px}
 .callout>:first-child{margin-top:0}.callout>:last-child{margin-bottom:0}.callout.warn{background:var(--warn-soft);border-left-color:var(--warn)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-.skip{border-radius:var(--r-ctl)}
+.skip{border-radius:var(--r-ctl)}.locked{opacity:.45;pointer-events:none;user-select:none}.ferr{color:var(--danger);font-size:var(--fs-13)}input[aria-invalid=true]{border-color:var(--danger)}button[disabled]{opacity:.6;cursor:progress}
 /* interval bar: a point and its 95% interval on a shared 0-100% axis */
 .ib{position:relative;height:10px;border-radius:var(--r-pill);background:var(--surface-2);border:1px solid var(--border);margin:var(--s2) 0}
 .ib-range{position:absolute;top:1px;bottom:1px;border-radius:var(--r-pill);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
@@ -569,28 +569,28 @@ TRY_FAQ = [("Is my text stored?", "No. The description you type is sent to the c
            ("Why does it say there is no data?", "Ondorio is new. A kind of work needs reports from at least 3 independent people before results are shown. Recording how your task went helps get there."),
            ("Do I need to enter tokens or duration?", "No. They are optional. Minutes taken is the only extra field, and you can leave it empty.")]
 try_body = f"""<div class="hero"><h1>Try Ondorio <em>in your browser</em></h1>
-<p class="lede">Describe a task, see what has worked for others, then tell us how yours went. No account, no install. Do not paste secrets or private text: a short description is enough.</p></div>
+<p class="lede">Three steps: describe a task, see what has worked for others, then tell us how yours went. No account, no install. A short description is enough; do not paste secrets or private text.</p></div>
 <div style="counter-reset:s">
 <section class="step" aria-labelledby="t1"><h2 id="t1">What are you about to do?</h2>
 <form id="classify-form" class="f" novalidate><label>One sentence about the task<textarea id="f-text" maxlength="500" placeholder="For example: write a cover letter for a marketing job, or fix a bug in my React app"></textarea></label>
-<div><button class="p" type="submit">Suggest the kind of task</button></div><div id="m-classify" class="msg" hidden role="status"></div></form></section>
-<div id="step2" hidden>
+<div><button class="p" id="cls-btn" type="submit">Suggest the kind of task</button></div><div id="m-classify" class="msg" hidden role="status"></div></form></section>
+<div id="step2" class="locked" inert aria-disabled="true">
 <section class="step" aria-labelledby="t2"><h2 id="t2">Check the kind of task, then see what has worked</h2>
 <p id="suggest" class="m" role="status"></p>
-<div class="row"><label>Mode<select id="f-variant"><option value="normal">Everyday (non-code)</option><option value="code">Coding</option></select></label>
+<div class="row"><label>Mode<select id="f-variant"><option value="normal">Everyday</option><option value="code">Coding</option></select></label>
 <label>Task type<select id="f-task"></select></label><label>Kind of work<select id="f-sub"></select></label></div>
 <p><button class="p s" id="ask" type="button">What has worked for others?</button></p><div id="m-ask" class="msg" hidden role="status"></div><div id="answer" class="card" hidden aria-live="polite"></div></section>
 <section class="step" aria-labelledby="t3"><h2 id="t3">Afterwards: how did it go?</h2>
 <form id="record-form" class="f" novalidate>
-<div class="row"><label>Model you used<input id="f-model" list="models" autocomplete="off" placeholder="e.g. gpt-5 or claude-sonnet-5-5" required>
+<div class="row"><label>Model you used (required)<input id="f-model" list="models" autocomplete="off" placeholder="e.g. gpt-5 or claude-sonnet-5-5" required aria-describedby="e-model"><span class="ferr" id="e-model" role="alert" hidden></span>
 <datalist id="models"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-haiku-5-5"><option value="gpt-5"><option value="gpt-4o"><option value="gemini-2.5-pro"><option value="llama-3.3-70b"><option value="mistral-large"><option value="deepseek-v3"></datalist></label>
 <label>Tool or app<select id="f-tool"><option value="chatgpt">ChatGPT</option><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="copilot">Copilot</option><option value="perplexity">Perplexity</option><option value="claude-code">Claude Code</option><option value="cursor">Cursor</option><option value="codex">Codex</option><option value="api">API or my own app</option><option value="other">Other</option></select></label></div>
 <div class="row"><label>Did it work?<select id="f-result"><option value="success">Yes, it worked</option><option value="partial">Partly</option><option value="fail">No</option></select></label>
-<label>How big was the task?<select id="f-size"><option value="small">Small (minutes)</option><option value="medium" selected>Medium</option><option value="large">Large (hours)</option><option value="huge">Huge (days)</option></select></label>
+<label>How big was the task?<select id="f-size"><option value="small">Small: under 15 minutes</option><option value="medium" selected>Medium: 15 minutes to an hour</option><option value="large">Large: 1 to 4 hours</option><option value="huge">Huge: more than a day</option></select></label>
 <label>Minutes it took (optional)<input id="f-mins" type="number" min="0" max="1439" inputmode="numeric" placeholder="skip if unsure"></label></div>
 <div class="row"><label>Did you use the result? (optional)<select id="f-used"><option value="">Skip</option><option value="yes">Yes, as it was</option><option value="edited">Yes, after editing it</option><option value="no">No, I did not use it</option></select></label>
 <label><span>Did you reuse it later?</span><span><input id="f-reused" type="checkbox" style="width:auto"> Yes, I used it again</span></label></div>
-<div><button class="p" type="submit">Record anonymously</button></div><div id="m-record" class="msg" hidden role="status"></div></form>
+<div><button class="p" id="rec-btn" type="submit">Record anonymously</button></div><div id="m-record" class="msg" hidden role="status"></div></form>
 <p class="note">Saved: kind of task, model, tool, result and the optional numbers. Not saved: your description or anything you typed above. Your device is a random key stored in this browser.</p></section>
 </div></div>
 <noscript><p class="msg err">This form needs JavaScript. Without it you can use the <a href="/agents">plain HTTP API</a> or <a href="/docs">install the client</a>.</p></noscript>

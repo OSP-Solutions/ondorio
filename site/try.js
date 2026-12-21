@@ -11,6 +11,8 @@
     for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; if (c != null) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); }
     return e;
   }
+  function unlock() { var s = $("step2"); s.classList.remove("locked"); s.removeAttribute("inert"); s.removeAttribute("aria-disabled"); }
+  function busy(btn, on, label) { if (!btn) return; if (on) { btn.dataset.label = btn.textContent; btn.textContent = label; } else if (btn.dataset.label) { btn.textContent = btn.dataset.label; } btn.disabled = on; }
   function say(id, msg, kind) { var n = $(id); n.textContent = msg; n.className = "msg " + (kind || ""); n.hidden = !msg; }
   function api(method, path, body, key) {
     var h = { "content-type": "application/json" };
@@ -43,15 +45,17 @@
     var text = $("f-text").value.trim();
     if (text.length < 3) return say("m-classify", "Describe the task in a few words.", "err");
     say("m-classify", "Thinking…");
+    busy($("cls-btn"), true, "Thinking…");
     Promise.all([api("POST", "/v1/classify", { text: text }), loadTax()]).then(function (r) {
       cls = r[0];
       say("m-classify", "");
-      $("step2").hidden = false;
+      unlock();
       $("f-variant").value = cls.variant;
       syncClass(cls.variant, cls.task_type, cls.subtype);
-      $("suggest").textContent = "We think this is " + (cls.variant === "code" ? "coding work" : "everyday (non-code) work") + ": " + cls.task_type.replace(/-/g, " ") + (cls.subtype && cls.subtype !== "other" ? " / " + cls.subtype.replace(/-/g, " ") : "") + " (" + cls.confidence + " confidence). Change it below if that is wrong.";
-      $("step2").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }).catch(function (err) { say("m-classify", err.message, "err"); });
+      $("suggest").textContent = "We think this is " + (cls.variant === "code" ? "coding work" : "everyday work") + ": " + cls.task_type.replace(/-/g, " ") + (cls.subtype && cls.subtype !== "other" ? " / " + cls.subtype.replace(/-/g, " ") : "") + " (" + cls.confidence + " confidence). Change it below if that is wrong.";
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      $("step2").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
+    }).catch(function (err) { say("m-classify", err.message, "err"); }).then(function () { busy($("cls-btn"), false); });
   });
   $("f-variant").addEventListener("change", function () { loadTax().then(function () { syncClass($("f-variant").value, "", ""); }); });
   $("f-task").addEventListener("change", function () { syncClass($("f-variant").value, $("f-task").value, ""); });
@@ -61,7 +65,7 @@
     if ((v !== "code" && v !== "normal") || !t) return;
     loadTax().then(function (x) {
       if (!x.variants[v] || x.variants[v].task_types.indexOf(t) < 0) return;
-      $("step2").hidden = false;
+      unlock();
       $("f-variant").value = v;
       syncClass(v, t, "");
       $("suggest").textContent = "Pre-selected from the State page: " + t.replace(/-/g, " ") + ". Change it below if that is wrong.";
@@ -73,22 +77,33 @@
     var q = new URLSearchParams({ variant: $("f-variant").value, task_type: $("f-task").value });
     if ($("f-sub").value) q.set("subtype", $("f-sub").value);
     say("m-ask", "Looking…");
+    busy($("ask"), true, "Looking…");
     api("GET", "/v1/preflight?" + q).then(function (d) {
       say("m-ask", "");
       var box = $("answer"); box.replaceChildren(); box.hidden = false;
       if (!d.models || !d.models.length) {
-        box.appendChild(el("p", { text: "No usable data for this kind of work yet. That is normal while Ondorio is new. Go ahead with your own judgement, then record how it went below: that is how this answer gets better." }));
+        var pr = d.progress || {};
+        box.appendChild(el("p", { text: "No results for this kind of task yet. That is normal while Ondorio is new: go ahead with your own judgement, then record how it went in step 3." }));
+        if (pr.needed > 0) {
+          box.appendChild(el("p", { class: "m", text: pr.contributors + " of " + pr.needed + " contributors have reported this kind of task so far." }));
+          box.appendChild(el("progress", { max: String(pr.needed), value: String(Math.min(pr.contributors, pr.needed)) }));
+        }
+        box.appendChild(el("p", {}, el("a", { class: "btn", href: "#t3", text: "Record how yours went" })));
         return;
       }
-      box.appendChild(el("p", { text: "Confidence: " + d.confidence + ". Matched on " + (d.match && d.match.level ? d.match.level : "task") + ". Based on " + d.sample.receipts + " receipts." }));
-      var tb = el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Model" }), el("th", { text: "Worked" }), el("th", { text: "Range" }), el("th", { text: "Contributors" }))), el("tbody", {}));
-      d.models.forEach(function (m) {
-        tb.lastChild.appendChild(el("tr", {}, el("td", { text: m.model }), el("td", { text: Math.round(m.success * 100) + "%" }), el("td", { text: Math.round(m.ci_lo * 100) + "–" + Math.round(m.ci_hi * 100) + "%" }), el("td", { text: String(m.n_independent) })));
+      box.appendChild(el("p", { class: "m", text: "Confidence: " + d.confidence + ". Matched on " + (d.match && d.match.level ? d.match.level : "task") + ". Based on " + d.sample.receipts + " reports. The bar shows the success rate and its 95% interval; a wide bar means few reports." }));
+      var ol = el("ol", { class: "rank" });
+      d.models.forEach(function (m, i) {
+        var lo = Math.round(m.ci_lo * 100), hi = Math.round(m.ci_hi * 100), ok = Math.round(m.success * 100);
+        var ib = el("div", { class: "ib", role: "img", "aria-label": "Success " + ok + " percent, 95% interval " + lo + " to " + hi + " percent" }, el("span", { class: "ib-range" }), el("span", { class: "ib-pt" }));
+        ib.firstChild.style.left = lo + "%"; ib.firstChild.style.width = Math.max(hi - lo, 1) + "%"; ib.lastChild.style.left = ok + "%";
+        ol.appendChild(el("li", {}, el("div", { class: "head" }, el("span", { class: "rk", text: String(i + 1) }), el("h3", { text: m.model }), el("span", { class: "big", text: String(ok) }, el("small", { text: "%" }))), ib,
+          el("p", { class: "facts" }, el("span", { text: m.n_independent + " independent contributors" }), el("span", { text: "95% interval " + lo + "–" + hi + "%" }))));
       });
-      box.appendChild(tb);
+      box.appendChild(ol);
       (d.approaches || []).forEach(function (a) { box.appendChild(el("p", { class: "m", text: "Tends to work: " + a.desc })); });
       (d.pitfalls || []).forEach(function (a) { box.appendChild(el("p", { class: "m", text: "Watch out for: " + a.desc })); });
-    }).catch(function (err) { say("m-ask", err.message, "err"); });
+    }).catch(function (err) { say("m-ask", err.message, "err"); }).then(function () { busy($("ask"), false); });
   });
 
   // Step 3: record
@@ -102,7 +117,13 @@
   $("record-form").addEventListener("submit", function (e) {
     e.preventDefault();
     var model = $("f-model").value.trim().toLowerCase().replace(/\s+/g, "-");
-    if (!/^[a-z0-9][a-z0-9._:\/@-]{1,63}$/.test(model)) return say("m-record", "Enter the model you used, for example gpt-5 or claude-sonnet-5-5.", "err");
+    var fe = $("e-model");
+    fe.hidden = true; $("f-model").removeAttribute("aria-invalid");
+    if (!/^[a-z0-9][a-z0-9._:\/@-]{1,63}$/.test(model)) {
+      fe.textContent = "Enter the model you used, for example gpt-5 or claude-sonnet-5-5.";
+      fe.hidden = false; $("f-model").setAttribute("aria-invalid", "true"); $("f-model").focus();
+      return;
+    }
     var variant = $("f-variant").value;
     var card = { v: 2, variant: variant, task_type: $("f-task").value, model: model, harness: $("f-tool").value, self_outcome: $("f-result").value, size: SIZE[$("f-size").value] || "M" };
     if ($("f-sub").value) card.subtype = $("f-sub").value;
@@ -110,8 +131,17 @@
     var mins = parseFloat($("f-mins").value);
     if (mins > 0 && mins < 1440) card.duration_s = Math.round(mins * 60);
     say("m-record", "Saving…");
-    deviceKey().then(function (key) {
-      return api("POST", "/v1/receipts", card, key).then(function (r) {
+    busy($("rec-btn"), true, "Saving…");
+    // a key the server no longer knows (401) is dropped once and replaced, so the report still goes through
+    function send(key, retry) {
+      return api("POST", "/v1/receipts", card, key).then(function (r) { return [key, r]; }, function (err) {
+        if (err.status === 401 && retry) { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } return deviceKey().then(function (k) { return send(k, false); }); }
+        throw err;
+      });
+    }
+    deviceKey().then(function (key0) {
+      return send(key0, true).then(function (kr) {
+        var key = kr[0], r = kr[1];
         var sig = {}, any = false;
         if (variant === "normal") {
           var used = $("f-used").value;
@@ -121,8 +151,10 @@
         return (any ? api("POST", "/v1/outcomes", Object.assign({ receipt_id: r.receipt_id, source: "agent" }, sig), key) : Promise.resolve()).then(function () { return r; });
       });
     }).then(function (r) {
-      say("m-record", "Thank you. Recorded anonymously (" + r.receipt_id + "). Your answer helps the next person.", "ok");
-      $("record-form").reset();
-    }).catch(function (err) { say("m-record", err.message, "err"); });
+      say("m-record", "Recorded anonymously. Thank you: your answer helps the next person. ", "ok");
+      $("m-record").appendChild(el("a", { href: "/me", text: "See your contributions →" }));
+      // keep the kind of task, model and tool so a second report is one click; clear only what belongs to this one
+      $("f-mins").value = ""; $("f-used").value = ""; $("f-reused").checked = false;
+    }).catch(function (err) { say("m-record", err.message, "err"); }).then(function () { busy($("rec-btn"), false); });
   });
 })();

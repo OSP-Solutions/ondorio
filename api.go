@@ -998,7 +998,11 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
-	v = withExtra(v, map[string]any{"receipt_template": receiptTemplate(pq)})
+	extra := map[string]any{"receipt_template": receiptTemplate(pq)}
+	if m, ok := v.(map[string]any); ok && m["confidence"] == "none" {
+		extra["progress"] = s.classProgress(pq.Variant, pq.Task) // how close this kind of work is to a result (counts only)
+	}
+	v = withExtra(v, extra)
 	s.notePreflight(bearer(r))
 	cacheable(w)
 	s.writeSigned(w, r, 200, v)
@@ -1113,4 +1117,19 @@ func (l *limiter) allow(key string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// classProgress says how many independent contributors have reported a kind of work and how many a result needs. Counts only.
+func (s *Server) classProgress(variant, task string) map[string]any {
+	if variant == "" {
+		variant = variantCode
+	}
+	n := 0
+	for _, c := range s.st.cellProgress() {
+		if c.Variant == variant && c.Task == task {
+			n = c.Contributors
+			break
+		}
+	}
+	return map[string]any{"contributors": n, "needed": s.cfg.MinN}
 }

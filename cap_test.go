@@ -41,3 +41,15 @@ func TestImportedHistoryDoesNotBlockLiveReceipts(t *testing.T) {
 		t.Fatalf("live cap: %+v", e)
 	}
 }
+
+// A preflight with no results says how close the kind of work is to one (counts only), so Try it can show progress instead of a dead end.
+func TestPreflightNoDataShowsProgress(t *testing.T) {
+	ts, _ := testServer(t, 3)
+	defer ts.Close()
+	post(t, ts.URL+"/v1/receipts", register(t, ts.URL), codeCard("extract-or-split", "2-3", "100-399", "model-a"))
+	_, m := call(t, "GET", ts.URL+"/v1/preflight?variant=code&task_type=refactor", "", "")
+	pr, _ := m["progress"].(map[string]any)
+	if m["confidence"] != "none" || pr["contributors"].(float64) != 1 || pr["needed"].(float64) != 3 {
+		t.Fatalf("preflight: %v", m)
+	}
+}
