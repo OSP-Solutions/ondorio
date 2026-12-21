@@ -329,3 +329,22 @@ func TestAdminMCPSummaryHasReasons(t *testing.T) {
 		t.Fatalf("mcp summary: %v", rows)
 	}
 }
+
+// The State page leads with KPI tiles, shows progress toward a result with a link that pre-fills Try it, and charts receipts per week.
+func TestStatePageTilesProgressAndWeeklyChart(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	ts.Config.Handler = s.routes(testSite())
+	key := register(t, ts.URL)
+	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success"}`)
+	_, body, _ := get(t, ts.URL+"/state", googlebot)
+	for _, want := range []string{`<ul class="tiles">`, "Carrying weight", "Task types with results", `<progress max="3" value="1">`, "1 of 3 contributors",
+		`href="/try?variant=code&amp;task=bugfix"`, "Receipts per week", `class="wk"`, "View as table", "1 receipts in the last 12 weeks"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("state page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<script>") {
+		t.Error("state page must not need inline script")
+	}
+}

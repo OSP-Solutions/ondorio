@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // hStatePage is the public "state of the data" page: how many receipts, from how many independent contributors, how much of it is
@@ -40,28 +41,81 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	for _, c := range tasks {
 		published[c.Variant+"/"+c.Task] = true
 	}
-	g := group{Title: "Closest to a result", Desc: fmt.Sprintf("Task types still short of the %d independent contributors a result needs. Contributors are counted as the smaller of distinct devices and distinct repositories.", s.cfg.MinN)}
+	var progress []progressRow
 	for _, c := range s.st.cellProgress() {
-		if len(g.Links) >= 6 {
+		if len(progress) >= 6 {
 			break
 		}
 		if published[c.Variant+"/"+c.Task] || c.Contributors >= s.cfg.MinN {
 			continue
 		}
-		g.Links = append(g.Links, link{Label: fmt.Sprintf("%s: %s (%d of %d contributors)", modeLabel(c.Variant), humanize(c.Task), c.Contributors, s.cfg.MinN)})
+		progress = append(progress, progressRow{
+			Label: fmt.Sprintf("%s: %s", modeLabel(c.Variant), humanize(c.Task)), N: c.Contributors, Of: s.cfg.MinN,
+			Text: fmt.Sprintf("%d of %d contributors", c.Contributors, s.cfg.MinN), URL: "/try?variant=" + c.Variant + "&task=" + c.Task})
 	}
-	if len(g.Links) > 0 {
-		groups = append(groups, g)
+	weeks, weeksText := s.weeklyReceipts(12)
+	tiles := []tile{
+		{"Carrying weight", fmt.Sprint(weighted), "reported live with a known outcome, or confirmed by git"},
+		{"Recorded", fmt.Sprint(receipts), fmt.Sprintf("%d live, %d imported from past sessions", live, imported)},
+		{"Contributors", fmt.Sprint(contributors), "distinct devices"},
+		{"Checked from git", fmt.Sprint(verified), "receipts with a client-measured outcome"},
+		{"Task types with results", fmt.Sprintf("%d of %d", len(tasks), taskTypes), "of those that have receipts"},
 	}
-	intro := fmt.Sprintf("%d receipts carry weight today (reported live with a known outcome, or confirmed by git evidence), out of %d recorded from %d contributors. %d were reported live and %d imported from past sessions (imported history carries no weight until git evidence confirms it); %d have an outcome checked from git. %d of %d task types with receipts have enough independent contributors to show results.",
-		weighted, receipts, contributors, live, imported, verified, len(tasks), taskTypes)
+	intro := fmt.Sprintf("%d receipts carry weight today (reported live with a known outcome, or confirmed by git evidence), out of %d recorded from %d contributors. Imported history carries no weight until git evidence confirms it.",
+		weighted, receipts, contributors)
 	crumbs := []crumb{{"Ondorio", "/"}, {"State of the data", "/state"}}
 	p := &page{
-		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups,
+		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups, Tiles: tiles, Progress: progress, Weeks: weeks, WeeksText: weeksText, ProgressDesc: fmt.Sprintf("Task types still short of the %d independent contributors a result needs. Contributors are counted as the smaller of distinct devices and distinct repositories.", s.cfg.MinN),
 		Desc: "How much outcome data Ondorio has, how many independent contributors are behind it, and which task types already have results. Counts only; no per-model figures below the minimum.",
 		H1:   "State of the data", Intro: intro, JSON: "/v1/stats",
 	}
 	p.LD = ldJSON(map[string]any{"@context": "https://schema.org", "@graph": []any{breadcrumbLD(s.cfg.Origin, crumbs),
 		map[string]any{"@type": "WebPage", "name": "State of the data", "url": s.cfg.Origin + "/state", "description": p.Desc}}})
 	s.render(w, p)
+}
+
+type tile struct{ Label, Value, Hint string }
+
+type progressRow struct {
+	Label, Text, URL string
+	N, Of            int
+}
+
+type weekBar struct {
+	Label string
+	N     int
+	Pct   int // bar height, percent of the busiest week
+}
+
+// weeklyReceipts counts receipts per week (by the date of the work, newest last) for the last n weeks. Counts only.
+func (s *Server) weeklyReceipts(n int) ([]weekBar, string) {
+	const wk = 7 * 24 * 3600
+	now := time.Now().Unix()
+	counts := make([]int, n)
+	rs, err := s.st.db.Query(`SELECT (?1 - ts) / ?2 AS w, COUNT(*) FROM receipt WHERE status='ok' AND ts<=?1 AND ts>?1 - ?2 * ?3 GROUP BY w`, now, wk, n)
+	if err == nil {
+		defer rs.Close()
+		for rs.Next() {
+			var w, c int
+			if rs.Scan(&w, &c) == nil && w >= 0 && w < n {
+				counts[n-1-w] = c
+			}
+		}
+	}
+	max, total := 0, 0
+	for _, c := range counts {
+		total += c
+		if c > max {
+			max = c
+		}
+	}
+	out := make([]weekBar, n)
+	for i, c := range counts {
+		start := time.Unix(now-int64(n-i)*wk, 0).UTC()
+		out[i] = weekBar{Label: start.Format("Jan 2"), N: c}
+		if max > 0 {
+			out[i].Pct = c * 100 / max
+		}
+	}
+	return out, fmt.Sprintf("%d receipts in the last %d weeks, by date of the work", total, n)
 }

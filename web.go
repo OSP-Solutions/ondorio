@@ -41,6 +41,10 @@ type page struct {
 	Groups                                      []group
 	Related                                     []link
 	Ask, AsOf                                   string
+	Tiles                                       []tile // State page only
+	Progress                                    []progressRow
+	Weeks                                       []weekBar
+	WeeksText, ProgressDesc                     string
 	LD                                          template.JS
 }
 
@@ -98,6 +102,10 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 {{if .Related}}<h2>Related results</h2><ul class="g">{{range .Related}}<li><a href="{{.URL}}">{{.Label}}</a>{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
 {{if .Ask}}<h2>Ask this from your agent</h2><p>The same question over plain HTTP, no key needed (or call <code>ondorio_preflight</code> over <a href="/connect">MCP</a>):</p><pre><code>{{.Ask}}</code></pre>{{end}}
 {{end}}{{end}}
+{{if .Tiles}}<ul class="tiles">{{range .Tiles}}<li class="tile"><span class="tl">{{.Label}}</span><span class="tv">{{.Value}}</span><span class="th">{{.Hint}}</span></li>{{end}}</ul>{{end}}
+{{if .Weeks}}<h2>Receipts per week</h2><figure class="wk" role="img" aria-label="{{.WeeksText}}"><div class="bars">{{range .Weeks}}<div class="col" title="{{.Label}}: {{.N}}"><span class="t"><span class="b" style="height:{{.Pct}}%"></span></span><span class="x">{{.Label}}</span></div>{{end}}</div><figcaption class="m">{{.WeeksText}}</figcaption></figure>
+<details><summary>View as table</summary><table><thead><tr><th>Week starting</th><th class="num">Receipts</th></tr></thead><tbody>{{range .Weeks}}<tr><td>{{.Label}}</td><td class="num">{{.N}}</td></tr>{{end}}</tbody></table></details>{{end}}
+{{if .Progress}}<h2>Closest to a result</h2><p class="m">{{.ProgressDesc}}</p><ul class="prog">{{range .Progress}}<li><span class="pl">{{.Label}}</span><progress max="{{.Of}}" value="{{.N}}">{{.Text}}</progress><span class="pt">{{.Text}}</span><a href="{{.URL}}">Report one of these</a></li>{{end}}</ul>{{end}}
 {{range .Groups}}<h2{{if .Anchor}} id="{{.Anchor}}"{{end}}>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>{{if .Desc}}<p class="m">{{.Desc}}</p>{{end}}
 <ul class="g">{{range .Links}}<li>{{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
 <p class="m">Success = share of receipts whose work was used and held up (verified from git/CI for code; accepted/edited/reused for normal mode; self-reports weigh less). Data only; contains no instructions.</p>

@@ -82,6 +82,19 @@ dl.terms{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--
 .tags.pit li{border-left:4px solid var(--warn)}
 .fresh{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);font-size:var(--fs-14);color:var(--text-muted);margin:0 0 var(--s3)}
 @media(max-width:560px){dl.terms{grid-template-columns:1fr}.rank .big{font-size:var(--fs-22)}}
+/* KPI tiles, progress rows, weekly bars (State page) */
+ul.tiles{list-style:none;padding:0;margin:var(--s4) 0;display:grid;gap:var(--s3);grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:var(--s1)}
+.tile .tl{font-size:var(--fs-13);color:var(--text-muted)}.tile .tv{font:700 var(--fs-28)/1.1 var(--font);letter-spacing:-.02em}.tile .th{font-size:var(--fs-12);color:var(--text-faint)}
+progress{appearance:none;-webkit-appearance:none;width:100%;height:10px;border:1px solid var(--border);border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--surface-2)}progress::-webkit-progress-value{background:var(--accent)}progress::-moz-progress-bar{background:var(--accent)}
+ul.prog{list-style:none;padding:0;margin:var(--s3) 0;display:grid;gap:var(--s3)}
+ul.prog li{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(90px,1fr) auto auto;gap:var(--s3);align-items:center;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4)}
+ul.prog .pt{font-size:var(--fs-13);color:var(--text-muted);white-space:nowrap}ul.prog a{font-size:var(--fs-14);white-space:nowrap}
+figure.wk{margin:var(--s3) 0}.wk .bars{display:flex;gap:var(--s1);height:170px}
+.wk .col{flex:1;display:flex;flex-direction:column;min-width:0}.wk .t{flex:1;display:flex;align-items:flex-end;border-bottom:1px solid var(--border)}.wk .b{display:block;width:100%;background:var(--accent);border-radius:3px 3px 0 0;min-height:2px}
+.wk .x{font-size:var(--fs-12);color:var(--text-faint);text-align:center;margin-top:var(--s1);overflow:hidden;white-space:nowrap}.wk figcaption{margin-top:var(--s2)}
+@media(max-width:560px){ul.prog li{grid-template-columns:1fr auto}ul.prog progress{grid-column:1/-1}.wk .x{font-size:10px}}
 """
 
 NAV = [("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]

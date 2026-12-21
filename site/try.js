@@ -55,6 +55,18 @@
   });
   $("f-variant").addEventListener("change", function () { loadTax().then(function () { syncClass($("f-variant").value, "", ""); }); });
   $("f-task").addEventListener("change", function () { syncClass($("f-variant").value, $("f-task").value, ""); });
+  // Deep link from the State page: /try?variant=code&task=refactor opens step 2 with that kind of task selected.
+  (function () {
+    var q = new URLSearchParams(location.search), v = q.get("variant"), t = q.get("task");
+    if ((v !== "code" && v !== "normal") || !t) return;
+    loadTax().then(function (x) {
+      if (!x.variants[v] || x.variants[v].task_types.indexOf(t) < 0) return;
+      $("step2").hidden = false;
+      $("f-variant").value = v;
+      syncClass(v, t, "");
+      $("suggest").textContent = "Pre-selected from the State page: " + t.replace(/-/g, " ") + ". Change it below if that is wrong.";
+    }).catch(function () { /* the form still works without it */ });
+  })();
 
   // Step 2: what has worked
   $("ask").addEventListener("click", function () {
