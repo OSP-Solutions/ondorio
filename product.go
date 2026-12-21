@@ -86,6 +86,18 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 		"unknown_outcome":       one("SELECT COUNT(*) FROM receipt r WHERE "+ok1+" AND r.self_outcome='unknown'", args...),
 		"first_receipt_ts":      one("SELECT MIN(ts) FROM receipt WHERE status='ok'"),
 	}
+	if secs > 0 { // the same counts for the period of equal length just before, so the admin can show change versus the previous period
+		prevSince := since - secs
+		pw := "r.ts >= ? AND r.ts < ? AND (? = '' OR r.variant = ?)"
+		pa := []any{prevSince, since, variant, variant}
+		rep["previous"] = map[string]any{
+			"accepted":              one("SELECT COUNT(*) FROM receipt r WHERE "+pw+" AND r.status = 'ok'", pa...),
+			"quarantined":           one("SELECT COUNT(*) FROM receipt r WHERE "+pw+" AND r.status <> 'ok'", pa...),
+			"devices":               one("SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE "+pw, pa...),
+			"receipts":              one("SELECT COUNT(*) FROM receipt r WHERE "+pw, pa...),
+			"receipts_with_outcome": one("SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE "+pw, pa...),
+		}
+	}
 	rep["by_variant"] = s.qrows("SELECT r.variant AS variant, COUNT(*) AS receipts, COUNT(DISTINCT r.device_id) AS devices FROM receipt r WHERE "+ok1+" GROUP BY r.variant ORDER BY receipts DESC", args...)
 	rep["by_class"] = s.qrows(`SELECT r.variant AS variant, r.task_type AS task_type, r.subtype AS subtype, COUNT(*) AS receipts,
 		COUNT(DISTINCT r.device_id) AS devices, COUNT(DISTINCT r.model) AS models,

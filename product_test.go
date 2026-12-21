@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAdminProductReport(t *testing.T) {
@@ -33,5 +35,35 @@ func TestAdminProductReport(t *testing.T) {
 	_, body = hit(t, "GET", ts.URL+"/admin/api/product?variant=normal", "x", "", c)
 	if err := json.Unmarshal(body, &d); err != nil || len(d["by_class"].([]any)) != 1 {
 		t.Fatalf("variant filter: %s", body)
+	}
+}
+
+// The product report carries the same counts for the previous period of equal length, so the admin can show change versus it.
+func TestProductReportHasPreviousPeriod(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	dev, _ := s.st.deviceByHash(hashKey(register(t, ts.URL)))
+	mk := func(occurred string) *Card {
+		c := &Card{}
+		if e := strictJSON([]byte(codeCard("dedupe", "2-3", "20-99", "model-a")), c); e != nil {
+			t.Fatal(e)
+		}
+		c.OccurredAt = occurred
+		return c
+	}
+	old := time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339) // inside the 30 days before the last 30
+	for _, c := range []*Card{mk(""), mk(old)} {
+		if _, e := s.doReceipt(dev, c); e != nil {
+			t.Fatal(e)
+		}
+	}
+	rep := s.buildProduct(url.Values{"range": {"30d"}})
+	prev, _ := rep["previous"].(map[string]any)
+	cur := rep["totals"].(map[string]any)
+	if prev == nil || prev["accepted"].(int64) != 1 || cur["accepted"].(int64) != 1 {
+		t.Fatalf("previous period: %v / current %v", prev, cur["accepted"])
+	}
+	if _, has := s.buildProduct(url.Values{"range": {"all"}})["previous"]; has {
+		t.Error("'all' has no previous period")
 	}
 }

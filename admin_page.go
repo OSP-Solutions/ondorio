@@ -39,6 +39,8 @@ svg.chart{width:100%;height:auto}svg text{fill:var(--dim);font-size:10px}.legend
 td:first-child,th:first-child{position:sticky;left:0;background:var(--panel)}
 .chartw{position:relative}.tip{position:absolute;top:6px;z-index:3;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;pointer-events:none;white-space:nowrap}.tip b{display:block;margin-bottom:2px;font-weight:600}.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
 button.lg{display:inline-flex;align-items:center;gap:5px;background:none;border:1px solid transparent;color:var(--dim);padding:2px 8px;font-size:12px}button.lg[aria-pressed=false]{opacity:.45;text-decoration:line-through}button.lg i{display:inline-block;width:10px;height:10px;border-radius:2px}
+.delta{font-size:12px;color:var(--dim);margin-top:2px}svg.spark{width:100%;max-width:140px;height:26px;margin-top:6px;display:block}
+.morefilters>summary{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 10px;list-style:none;background:var(--panel2);font-size:13px}.morefilters>summary::-webkit-details-marker{display:none}.morefilters[open]>summary{border-color:#34404c}.morefilters .bar{margin-top:10px}
 .pw{display:flex;gap:6px}.pw input{flex:1}.banner button{margin-left:10px}
 </style></head><body><main id="app"></main>
 <script nonce="{{NONCE}}">
@@ -65,6 +67,8 @@ const ratio = (a, b) => b ? Math.round(a * 100 / b) + "%" : "-";
 const bytes = n => n > 1e9 ? (n / 1e9).toFixed(2) + " GB" : n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : n > 1e3 ? (n / 1e3).toFixed(1) + " KB" : n + " B";
 const ago = iso => { if(!iso) return "never"; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 90 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
 const fmtTs = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") : "-";
+// the traffic status filter takes classes, so an exact code maps to the class that contains it
+const statusFilter = k => k === "0" ? "aborted" : k === "404" ? "404" : ["400", "401", "403", "405", "413", "429"].includes(k) ? "reject" : k[0] + "xx";
 const modeName = v => v === "code" ? "Code" : v === "normal" ? "Normal" : v;
 async function api(path, q){ const u = new URL(path, location.origin); for(const [k, v] of Object.entries(q || {})) if(v) u.searchParams.set(k, v);
   const r = await fetch(u, { credentials: "same-origin" }); if(r.status === 401) throw Object.assign(new Error("auth"), { auth: true });
@@ -78,7 +82,12 @@ const productQuery = () => ({ range: st.range, variant: st.variant });
 
 function card(title){ return h("div", { class: "card" }, title ? h("h2", {}, title) : null, [].slice.call(arguments, 1)); }
 const sec = (title, hint) => h("h3", { class: "sec" }, title, hint ? h("small", {}, hint) : null);
-const kp = (l, v, s) => h("div", { class: "card kpi" }, h("h2", {}, l), h("div", { class: "v" }, v), h("div", { class: "d" }, s || ""));
+const kp = (l, v, s, ...extra) => h("div", { class: "card kpi" }, h("h2", {}, l), h("div", { class: "v" }, v), h("div", { class: "d" }, s || ""), ...extra);
+// change versus the previous period of equal length, and a small trend line (decorative: the numbers are in the card)
+const PERIOD = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
+const delta = (cur, prev) => { if(prev == null || !(prev > 0) || !PERIOD[st.range]) return null; const p = Math.round((cur - prev) * 100 / prev); return h("div", { class: "delta" }, (p > 0 ? "+" : "") + p + "% vs prior " + PERIOD[st.range]); };
+function spark(vals){ if(!vals || vals.length < 2 || !vals.some(v => v > 0)) return null; const W = 120, H = 26, max = Math.max(1, ...vals);
+  const svg = sv("svg", { class: "spark", viewBox: "0 0 " + W + " " + H, "aria-hidden": "true" }); svg.append(sv("polyline", { points: vals.map((v, i) => (1 + i * (W - 2) / (vals.length - 1)).toFixed(1) + "," + (H - 2 - (H - 4) * v / max).toFixed(1)).join(" "), fill: "none", stroke: PAL.blue, "stroke-width": 1.6, "stroke-linejoin": "round" })); return svg; }
 // Tables sort by clicking a header (columns with a field or a v() value), show the first 10 rows, and expand with "Show all".
 function table(cols, rows, empty, limit){ if(!rows || !rows.length) return h("div", { class: "empty" }, empty || "No data in this range.");
   const LIM = limit || 10; let sk = null, dir = 1, all = false, refocus = -1; const host = h("div", {});
@@ -134,12 +143,17 @@ function trafficFilters(){ const sels = {};
   const mk = (k, label) => { const s = h("select", { onchange: e => setFilter(k, e.target.value) }); sels[k] = s; return h("label", { class: "f" }, label, s); };
   const fill = (k, opts) => { sels[k].replaceChildren(...opts.map(o => { const a = Array.isArray(o) ? o : [o, o]; return h("option", { value: a[0] }, a[1]); })); sels[k].value = String(st[k] || ""); };
   const from = h("input", { type: "date", onchange: e => setFilter("from", e.target.value) }), to = h("input", { type: "date", onchange: e => setFilter("to", e.target.value) });
-  const nodes = [h("label", { class: "f" }, "From (UTC)", from), h("label", { class: "f" }, "To", to), mk("interval", "Interval"), mk("route", "Route"), mk("method", "Method"), mk("status", "Outcome"), mk("audience", "Audience"), mk("live", "Live"),
-    h("button", { onclick: () => { const u = new URL("/admin/api/traffic.csv", location.origin); for(const [k, v] of Object.entries(fullTrafficQuery())) if(v) u.searchParams.set(k, v); location.href = u; } }, "Export CSV")];
+  const audience = mk("audience", "Audience");
+  const summary = h("summary", {}, "More filters"), opened = { done: false };
+  const more = h("details", { class: "morefilters" }, summary, h("div", { class: "bar nomt" }, h("label", { class: "f" }, "From (UTC)", from), h("label", { class: "f" }, "To", to), mk("interval", "Interval"), mk("route", "Route"), mk("method", "Method"), mk("status", "Outcome"), mk("live", "Live")));
+  const clear = h("button", { onclick: () => { for(const k of ["from", "to", "interval", "route", "method", "status", "audience", "live"]) st[k] = ""; render(); } }, "Clear filters");
+  const nodes = [audience, more, clear, h("button", { onclick: () => { const u = new URL("/admin/api/traffic.csv", location.origin); for(const [k, v] of Object.entries(fullTrafficQuery())) if(v) u.searchParams.set(k, v); location.href = u; } }, "Export CSV")];
   fill("status", [["", "All"], ["2xx", "2xx OK"], ["3xx", "3xx redirect"], ["reject", "Rejected (400/401/403/405/413/429...)"], ["404", "Not found"], ["4xx", "Other 4xx"], ["5xx", "5xx server error"], ["aborted", "Client aborted"], ["failed", "All failures"]]);
   fill("audience", [["", "Everyone"], ["client", "Ondorio / agent clients"], ["browser", "Browsers"], ["crawler", "Crawlers & monitors"], ["script", "Scripts & unknown"]]);
   fill("live", [["", "Off"], ["1", "Every 30 s"]]); fill("interval", [["", "Auto"], ["1m", "1 minute"], ["5m", "5 minutes"], ["15m", "15 minutes"], ["1h", "1 hour"], ["6h", "6 hours"], ["1d", "1 day"]]); fill("route", [["", "All"]]); fill("method", [["", "All"]]);
-  return { nodes, sync(){ from.value = st.from; to.value = st.to; for(const k of Object.keys(sels)) sels[k].value = String(st[k] || ""); },
+  return { nodes, sync(){ from.value = st.from; to.value = st.to; for(const k of Object.keys(sels)) sels[k].value = String(st[k] || "");
+      const n = (st.from || st.to ? 1 : 0) + ["interval", "route", "method", "status", "live"].filter(k => st[k]).length; summary.textContent = "More filters" + (n ? " (" + n + " active)" : "");
+      clear.hidden = !(n || st.audience); if(!opened.done){ opened.done = true; if(n) more.open = true; } },
     options(d){ fill("interval", [["", "Auto (" + d.window.interval + ")"], ["1m", "1 minute"], ["5m", "5 minutes"], ["15m", "15 minutes"], ["1h", "1 hour"], ["6h", "6 hours"], ["1d", "1 day"]]); fill("route", [["", "All"], ...d.facets.routes]); fill("method", [["", "All"], ...d.facets.methods]); } }; }
 function buildChrome(){
   const tabBtns = TABS.map(([id]) => h("button", { onclick: () => { st.tab = id; content.replaceChildren(); render(); } }, TABS.find(t => t[0] === id)[1]));
@@ -197,15 +211,17 @@ function attention(t, p){ const m = t.totals.metrics, pt = p.totals, need = minN
     h("a", { href: urlFor(i.to), onclick: e => { e.preventDefault(); Object.assign(st, i.to); render(); } }, i.text))))); }
 async function renderOverview(my){ let t, p;
   try { [t, p] = await Promise.all([api("/admin/api/traffic", trafficQuery()), api("/admin/api/product", productQuery())]); } catch(e){ return fail(e, my); }
+  let tp = null; // traffic for the window just before this one (only ranges the 90-day retention fully covers)
+  if(["24h", "7d", "30d"].includes(st.range)){ const f = Date.parse(t.window.from), len = Date.parse(t.window.to) - f; try { tp = await api("/admin/api/traffic", { from: new Date(f - len).toISOString(), to: new Date(f).toISOString() }); } catch(e){ if(e.auth) return fail(e, my); } }
   const m = t.totals.metrics, pt = p.totals, daily = {}; for(const r of p.daily){ if(!st.variant || r.variant === st.variant) (daily[r.day] = daily[r.day] || { t: r.day + "T00:00", receipts: 0 }).receipts += r.receipts; }
   const need = minN(p);
   paint(my, "Window " + t.window.from.slice(0, 10) + " to " + t.window.to.slice(0, 10) + " UTC. Traffic follows the range; product data follows the work date (see Product data).", attention(t, p),
     h("div", { class: "grid kpis" },
-      kp("Visitors", num(t.totals.unique_clients), num(m.agent_clients) + " agent / " + num(m.browsers) + " browser / " + num(m.crawlers) + " crawler requests"),
-      kp("Requests", num(m.requests), pct(m.success_pct) + " success - " + num(m.server_error) + " server errors"),
-      kp("Receipts", num(pt.accepted), num(pt.quarantined) + " quarantined - " + num(pt.imported_all) + " imported (all time)"),
-      kp("Outcome rate", ratio(pt.receipts_with_outcome, pt.receipts), num(pt.receipts_with_outcome) + " settled - " + num(pt.unknown_outcome) + " unknown"),
-      kp("Contributors", num(pt.devices), "need " + need + " independent per result - " + num(pt.all_devices) + " registered")),
+      kp("Visitors", num(t.totals.unique_clients), "hashed clients", delta(t.totals.unique_clients, tp && tp.totals.unique_clients), spark(t.series.map(x => x.unique_clients || 0))),
+      kp("Requests", num(m.requests), pct(m.success_pct) + " success", delta(m.requests, tp && tp.totals.metrics.requests), spark(t.series.map(x => x.requests || 0))),
+      kp("Receipts", num(pt.accepted), num(pt.quarantined) + " quarantined", delta(pt.accepted, p.previous && p.previous.accepted), spark(Object.values(daily).map(x => x.receipts))),
+      kp("Outcome rate", ratio(pt.receipts_with_outcome, pt.receipts), num(pt.receipts_with_outcome) + " settled"),
+      kp("Contributors", num(pt.devices), "need " + need + " independent per result", delta(pt.devices, p.previous && p.previous.devices))),
     sec("Funnel and channels"), h("div", { class: "grid two" }, funnel(t, p), channelsCard(t)),
     sec("MCP", "tool calls and why they were rejected"), mcpCard(t),
     sec("Code and Normal side by side", "same measures for both modes"), card(null, modeTable(p)),
@@ -220,7 +236,7 @@ async function renderProduct(my){ let d;
   try { d = await api("/admin/api/product", productQuery()); } catch(e){ return fail(e, my); }
   const t = d.totals;
   const days = {}; for(const r of d.daily){ (days[r.day] = days[r.day] || { t: r.day + "T00:00", code: 0, normal: 0 })[r.variant] = r.receipts; }
-  const pubTag = r => r.devices >= d.min_n ? h("span", { class: "tag good" }, "published") : h("span", { class: "tag warn" }, "needs " + (d.min_n - r.devices) + " more");
+  const pubTag = r => r.devices >= d.min_n ? h("a", { href: (r.variant === "normal" ? "/normal/" : "/code/") + r.task_type + (r.subtype && r.subtype !== "other" ? "/" + r.subtype : ""), target: "_blank", rel: "noopener", title: "Open the public page" }, h("span", { class: "tag good" }, "published")) : h("span", { class: "tag warn" }, "needs " + (d.min_n - r.devices) + " more");
   const simple = (title, rows, label, f) => rows && rows.length ? card(title, table([{ l: label, f: f, k: 1 }, { l: "Receipts", f: "receipts", n: 1 }], rows, "No data.")) : null;
   const dist = d.distributions, codeKeys = ["size", "spec", "autonomy", "files_b", "loc_b"], normalKeys = ["size", "spec", "autonomy", "grounding", "audience", "io_in", "io_out"];
   const keys = st.variant === "code" ? codeKeys : st.variant === "normal" ? normalKeys : [...new Set([...codeKeys, ...normalKeys])];
@@ -270,7 +286,7 @@ async function renderTraffic(my){ let d;
         ? lineChart(d.series.map(p => ({ ...p, unique_clients: p.unique_clients || 0 })), [{ k: "unique_clients", l: "Unique clients", c: PAL.purple }], "clients")
         : lineChart(d.series, [{ k: "agent_clients", l: "Agent clients", c: PAL.green }, { k: "browsers", l: "Browsers", c: PAL.blue }, { k: "crawlers", l: "Crawlers", c: PAL.yellow }, { k: "scripts", l: "Scripts", c: PAL.red }], "req"))),
     sec("Sources"), h("div", { class: "grid two" }, channelsCard(d), card("Callers (user agent)", table([{ l: "Agent", f: "key" }, ...outCols], d.by_agent))),
-    sec("Routes and paths"), h("div", { class: "grid two" }, card("By route", table([{ l: "Route", f: "key", k: 1 }, ...outCols], d.by_route)), card("Status codes", table([{ l: "Status", r: r => h("span", { class: "tag " + (+r.key >= 500 || r.key === "0" ? "bad" : +r.key >= 400 ? "warn" : "good") }, r.key === "0" ? "none" : r.key) }, { l: "Meaning", f: "name" }, { l: "Requests", f: "requests", n: 1 }, { l: "Avg", n: 1, r: r => ms(r.avg_ms) }, { l: "p95", n: 1, r: r => ms(r.p95_ms) }, { l: "Data", n: 1, r: r => bytes(r.bytes) }], d.statuses))),
+    sec("Routes and paths"), h("div", { class: "grid two" }, card("By route", table([{ l: "Route", f: "key", k: 1 }, ...outCols], d.by_route)), card("Status codes", table([{ l: "Status", r: r => { const f = statusFilter(r.key); return h("a", { href: urlFor({ tab: "traffic", status: f }), title: "Filter traffic to this status", onclick: e => { e.preventDefault(); st.tab = "traffic"; st.status = f; render(); } }, h("span", { class: "tag " + (+r.key >= 500 || r.key === "0" ? "bad" : +r.key >= 400 ? "warn" : "good") }, r.key === "0" ? "none" : r.key)); } }, { l: "Meaning", f: "name" }, { l: "Requests", f: "requests", n: 1 }, { l: "Avg", n: 1, r: r => ms(r.avg_ms) }, { l: "p95", n: 1, r: r => ms(r.p95_ms) }, { l: "Data", n: 1, r: r => bytes(r.bytes) }], d.statuses))),
     h("div", { class: "grid two mt" }, card("Top paths", table(pathCols, d.top_paths, hidden)), card("Paths with the most errors and refusals", table(pathCols, d.error_paths, hidden || "No errors in this range."))),
     sec("Clients and methods"), h("div", { class: "grid two" },
       card("Heaviest clients (hashed, rotates daily)", table([{ l: "Client", f: "client", k: 1 }, { l: "Agent", f: "agent" }, { l: "Requests", f: "requests", n: 1 }, { l: "Rejected", f: "rejected", n: 1 }, { l: "404", f: "not_found", n: 1 }, { l: "5xx", f: "server_error", n: 1 }], d.top_clients), h("div", { class: "note" }, "Spot a scanner or runaway agent here. Raw IP addresses are never stored.")),
