@@ -49,7 +49,7 @@ textarea{min-height:86px;resize:vertical}.row{display:grid;gap:14px;grid-templat
 button.p{background:var(--accent);color:var(--on-accent);font-weight:600;border:0;border-radius:9px;padding:11px 18px;cursor:pointer;font:inherit;font-weight:600}button.p.s{background:transparent;color:var(--text);border:1px solid var(--border)}
 .msg{padding:9px 12px;border-radius:9px;border:1px solid var(--border);margin:8px 0}.msg.err{border-color:var(--danger)}.msg.ok{border-color:var(--accent)}
 .step{counter-increment:s}.step h2:before{content:counter(s);display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:.8em;margin-right:.55em}
-.path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--accent)}.path .card{height:100%}
+.path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--accent)}.path .card{height:100%;display:flex;flex-direction:column;gap:var(--s1)}.path .arrow{margin-top:auto;padding-top:var(--s2);color:var(--accent);font-weight:600;font-size:var(--fs-14)}.path:hover .arrow{text-decoration:underline}
 @media(max-width:760px){header .nav{display:none}header .mnav{display:block;margin-left:0}header .cta{margin-left:auto}}
 @media(max-width:560px){table{display:block;overflow-x:auto}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}
 /* ---- components ---- */
