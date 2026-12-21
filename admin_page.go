@@ -35,6 +35,10 @@ svg.chart{width:100%;height:auto}svg text{fill:var(--dim);font-size:10px}.legend
 .skel.tall{height:220px}#content.loading{opacity:.55;transition:opacity .15s}
 @media (prefers-reduced-motion:reduce){.skel{animation:none}#content.loading{transition:none}}
 .attn{border:1px solid var(--yellow);border-radius:12px;padding:10px 14px;margin-bottom:14px;background:var(--panel)}.attn h2{color:var(--yellow);margin-bottom:6px}.attn ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.attn a{color:var(--text)}.attn .tag{margin-right:6px}
+.sortb{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;border-radius:4px}.sortb:hover{color:var(--text)}.more{margin-top:8px}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--panel)}
+.chartw{position:relative}.tip{position:absolute;top:6px;z-index:3;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;pointer-events:none;white-space:nowrap}.tip b{display:block;margin-bottom:2px;font-weight:600}.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+button.lg{display:inline-flex;align-items:center;gap:5px;background:none;border:1px solid transparent;color:var(--dim);padding:2px 8px;font-size:12px}button.lg[aria-pressed=false]{opacity:.45;text-decoration:line-through}button.lg i{display:inline-block;width:10px;height:10px;border-radius:2px}
 .pw{display:flex;gap:6px}.pw input{flex:1}.banner button{margin-left:10px}
 </style></head><body><main id="app"></main>
 <script nonce="{{NONCE}}">
@@ -50,6 +54,8 @@ const writeUrl = () => history.replaceState(null, "", urlFor());
 function h(tag, attrs){ const el = document.createElement(tag);
   for(const [k, v] of Object.entries(attrs || {})){ if(v === false || v == null) continue; if(k === "class") el.className = v; else if(k === "css") Object.assign(el.style, v); else if(k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : v); }
   for(const kid of [].slice.call(arguments, 2).flat()){ if(kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); } return el; }
+// colour-blind-safe series colours (Okabe-Ito, lightened for the dark background); lines also differ by dash pattern, so colour is never the only cue
+const PAL = { blue: "#56b4e9", green: "#2fbf94", yellow: "#f0e442", red: "#e8743b", purple: "#cc79a7", grey: "#9aa5b1" }, DASH = ["", "7 3", "2 3", "8 3 2 3", "", "7 3"];
 const NS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs, text){ const el = document.createElementNS(NS, tag); for(const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v); if(text != null) el.textContent = text; return el; }
 const num = n => (n == null ? 0 : n).toLocaleString("en-US");
@@ -73,21 +79,42 @@ const productQuery = () => ({ range: st.range, variant: st.variant });
 function card(title){ return h("div", { class: "card" }, title ? h("h2", {}, title) : null, [].slice.call(arguments, 1)); }
 const sec = (title, hint) => h("h3", { class: "sec" }, title, hint ? h("small", {}, hint) : null);
 const kp = (l, v, s) => h("div", { class: "card kpi" }, h("h2", {}, l), h("div", { class: "v" }, v), h("div", { class: "d" }, s || ""));
-function table(cols, rows, empty){ if(!rows || !rows.length) return h("div", { class: "empty" }, empty || "No data in this range.");
-  return h("table", {}, h("thead", {}, h("tr", {}, cols.map(c => h("th", { class: c.n ? "n" : "" }, c.l)))),
-    h("tbody", {}, rows.map(r => h("tr", {}, cols.map(c => h("td", { class: (c.n ? "n " : "") + (c.k ? "k" : ""), title: c.k ? String(r[c.f] ?? "") : null }, c.r ? c.r(r) : c.n ? num(r[c.f]) : (r[c.f] ?? "-"))))))); }
-function lineChart(series, lines){ const W = 760, H = 210, L = 40, R = 8, T = 8, B = 22; if(!series.length) return h("div", { class: "empty" }, "No data.");
-  const max = Math.max(1, ...series.flatMap(p => lines.map(l => p[l.k] || 0))); const pw = Math.pow(10, Math.floor(Math.log10(max))); const top = Math.ceil(max / pw) * pw;
+// Tables sort by clicking a header (columns with a field or a v() value), show the first 10 rows, and expand with "Show all".
+function table(cols, rows, empty, limit){ if(!rows || !rows.length) return h("div", { class: "empty" }, empty || "No data in this range.");
+  const LIM = limit || 10; let sk = null, dir = 1, all = false, refocus = -1; const host = h("div", {});
+  const val = (c, r) => c.v ? c.v(r) : r[c.f];
+  const cell = (c, r) => h("td", { class: (c.n ? "n " : "") + (c.k ? "k" : ""), title: c.k ? String(r[c.f] ?? "") : null }, c.r ? c.r(r) : c.n ? num(r[c.f]) : (r[c.f] ?? "-"));
+  const draw = () => { const data = rows.slice();
+    if(sk != null){ const c = cols[sk]; data.sort((x, y) => { const a = val(c, x), b = val(c, y); if(a == null && b == null) return 0; if(a == null) return 1; if(b == null) return -1; return (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b))) * dir; }); }
+    const shown = all ? data : data.slice(0, LIM);
+    const ths = cols.map((c, i) => { const can = !!(c.f || c.v), cls = c.n ? "n" : "";
+      return h("th", { class: cls, "aria-sort": sk === i ? (dir > 0 ? "ascending" : "descending") : null }, can ? h("button", { type: "button", class: "sortb", "data-i": i, onclick: () => { if(sk === i) dir = -dir; else { sk = i; dir = c.n ? -1 : 1; } refocus = i; draw(); } }, c.l + (sk === i ? (dir > 0 ? " \u25B2" : " \u25BC") : "")) : c.l); });
+    host.replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, ths)), h("tbody", {}, shown.map(r => h("tr", {}, cols.map(c => cell(c, r)))))),
+      data.length > LIM ? h("button", { type: "button", class: "more", onclick: () => { all = !all; draw(); } }, all ? "Show top " + LIM : "Show all " + num(data.length)) : null);
+    if(refocus >= 0){ const b = host.querySelector('.sortb[data-i="' + refocus + '"]'); if(b) b.focus(); refocus = -1; } };
+  draw(); return host; }
+function lineChart(series, lines, unit){ const W = 760, H = 210, L = 44, R = 8, T = 16, B = 22; if(!series.length) return h("div", { class: "empty" }, "No data.");
+  const hidden = new Set(), wrap = h("div", { class: "chartw" }), svg = sv("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img" }), tip = h("div", { class: "tip", hidden: true });
+  const col = (l, i) => l.c || Object.values(PAL)[i % 6];
+  const legend = h("div", { class: "legend" }, lines.map((l, i) => { const b = h("button", { type: "button", class: "lg", "aria-pressed": "true", onclick: () => { hidden.has(l.k) ? hidden.delete(l.k) : hidden.add(l.k); b.setAttribute("aria-pressed", hidden.has(l.k) ? "false" : "true"); draw(); } }, h("i", { css: { background: col(l, i) } }), l.l); return b; }));
+  let vis = lines, top = 1, cross = null;
   const x = i => L + (series.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (series.length - 1)), y = v => T + (H - T - B) * (1 - v / top);
-  const svg = sv("svg", { class: "chart", viewBox: "0 0 " + W + " " + H });
-  for(let i = 0; i <= 4; i++){ const v = top * i / 4; svg.append(sv("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "rgba(255,255,255,.07)" }), sv("text", { x: L - 5, y: y(v) + 3, "text-anchor": "end" }, num(Math.round(v * 10) / 10))); }
-  const every = Math.max(1, Math.ceil(series.length / 8)); series.forEach((p, i) => { if(i % every === 0) svg.append(sv("text", { x: x(i), y: H - 6, "text-anchor": "middle" }, p.t.slice(5, 16).replace("T", " "))); });
-  for(const l of lines){ svg.append(sv("polyline", { points: series.map((p, i) => x(i) + "," + y(p[l.k] || 0)).join(" "), fill: "none", stroke: l.c, "stroke-width": 2, "stroke-linejoin": "round" }));
-    if(series.length <= 60) series.forEach((p, i) => svg.append(sv("circle", { cx: x(i), cy: y(p[l.k] || 0), r: 2.2, fill: l.c }))); }
-  const tip = h("div", { class: "note" }, "Hover the chart for values");
-  svg.addEventListener("mousemove", e => { const b = svg.getBoundingClientRect(); const i = Math.max(0, Math.min(series.length - 1, Math.round(((e.clientX - b.left) / b.width * W - L) / ((W - L - R) / Math.max(1, series.length - 1)))));
-    tip.textContent = series[i].t.replace("T", " ") + "  " + lines.map(l => l.l + " " + num(series[i][l.k] || 0)).join("  -  "); });
-  return h("div", {}, h("div", { class: "legend" }, lines.map(l => h("span", {}, h("i", { css: { background: l.c } }), l.l))), svg, tip); }
+  function draw(){ vis = lines.filter(l => !hidden.has(l.k)); const max = Math.max(1, ...series.flatMap(p => vis.map(l => p[l.k] || 0))); const pw = Math.pow(10, Math.floor(Math.log10(max))); top = Math.ceil(max / pw) * pw;
+    svg.replaceChildren();
+    for(let i = 0; i <= 4; i++){ const v = top * i / 4; svg.append(sv("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "rgba(255,255,255,.07)" }), sv("text", { x: L - 5, y: y(v) + 3, "text-anchor": "end" }, num(Math.round(v * 10) / 10))); }
+    if(unit) svg.append(sv("text", { x: L - 5, y: 9, "text-anchor": "end" }, unit));
+    const every = Math.max(1, Math.ceil(series.length / 8)); series.forEach((p, i) => { if(i % every === 0) svg.append(sv("text", { x: x(i), y: H - 6, "text-anchor": "middle" }, p.t.slice(5, 16).replace("T", " "))); });
+    lines.forEach((l, i) => { if(hidden.has(l.k)) return; const d = DASH[i % 6];
+      svg.append(sv("polyline", Object.assign({ points: series.map((p, j) => x(j) + "," + y(p[l.k] || 0)).join(" "), fill: "none", stroke: col(l, i), "stroke-width": 2, "stroke-linejoin": "round" }, d ? { "stroke-dasharray": d } : {})));
+      if(series.length <= 60) series.forEach((p, j) => svg.append(sv("circle", { cx: x(j), cy: y(p[l.k] || 0), r: 2.2, fill: col(l, i) }))); });
+    cross = sv("line", { x1: 0, x2: 0, y1: T, y2: H - B, stroke: "#9aa5b1", "stroke-opacity": ".6", "stroke-dasharray": "3 3", visibility: "hidden" }); svg.append(cross);
+    const first = vis[0]; if(first){ let pk = 0; series.forEach((p, i) => { if((p[first.k] || 0) > (series[pk][first.k] || 0)) pk = i; }); svg.setAttribute("aria-label", (unit ? unit + ": " : "") + first.l + " peaked at " + num(series[pk][first.k] || 0) + " at " + series[pk].t.replace("T", " ") + ". Hover the chart for exact values."); } else svg.setAttribute("aria-label", "All series hidden"); }
+  const at = e => { const b = svg.getBoundingClientRect(); const i = Math.max(0, Math.min(series.length - 1, Math.round(((e.clientX - b.left) / b.width * W - L) / ((W - L - R) / Math.max(1, series.length - 1))))); return { i, b }; };
+  svg.addEventListener("pointermove", e => { if(!vis.length) return; const { i, b } = at(e), p = series[i]; cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    tip.replaceChildren(h("b", {}, p.t.replace("T", " ")), ...vis.map(l => h("div", {}, h("i", { css: { background: col(l, lines.indexOf(l)) } }), l.l + ": " + num(p[l.k] || 0) + (unit ? " " + unit : ""))));
+    tip.hidden = false; const px = x(i) / W * b.width, w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(b.width - w, px + 12 > b.width - w ? px - w - 12 : px + 12)) + "px"; });
+  svg.addEventListener("pointerleave", () => { tip.hidden = true; if(cross) cross.setAttribute("visibility", "hidden"); });
+  draw(); wrap.append(svg, tip); return h("div", {}, legend, wrap); }
 
 function login(msg){ clearInterval(timer); seq++; chrome = null; content = null;
   const input = h("input", { type: "password", autocomplete: "current-password", placeholder: "Admin token", required: true, autofocus: true, "aria-label": "Admin token" });
@@ -184,8 +211,8 @@ async function renderOverview(my){ let t, p;
     sec("Code and Normal side by side", "same measures for both modes"), card(null, modeTable(p)),
     sec("Readiness", "what is closest to a public result"), readiness(p),
     sec("Activity over time"), h("div", { class: "grid two" },
-      card("Requests per interval", lineChart(t.series, [{ k: "requests", l: "All", c: "#6aa8ff" }, { k: "ok", l: "2xx", c: "#45e0a0" }, { k: "rejected", l: "Rejected", c: "#ffd76a" }, { k: "server_error", l: "5xx", c: "#ff7a8a" }])),
-      card("Receipts per day (by work date)", lineChart(Object.values(daily), [{ k: "receipts", l: "Receipts", c: "#45e0a0" }]))));
+      card("Requests per interval", lineChart(t.series, [{ k: "requests", l: "All", c: PAL.blue }, { k: "ok", l: "2xx", c: PAL.green }, { k: "rejected", l: "Rejected", c: PAL.yellow }, { k: "server_error", l: "5xx", c: PAL.red }], "req")),
+      card("Receipts per day (by work date)", lineChart(Object.values(daily), [{ k: "receipts", l: "Receipts", c: PAL.green }], "receipts"))));
 }
 
 // ---------- Product data ----------
@@ -204,7 +231,7 @@ async function renderProduct(my){ let d;
       kp("Imported history", num(t.imported_all), num(t.imported) + " in this range - " + num(t.unknown_outcome) + " outcome unknown")),
     sec("Modes", "Code and Normal compared"), card(null, modeTable(d)),
     sec("What people do"), card("Task classes", table([{ l: "Mode", r: r => modeName(r.variant) }, { l: "Task", f: "task_type" }, { l: "Subtype", f: "subtype", k: 1 }, { l: "Receipts", f: "receipts", n: 1 }, { l: "Devices", f: "devices", n: 1 }, { l: "Models", f: "models", n: 1 }, { l: "With outcome", f: "with_outcome", n: 1 }, { l: "Self success", n: 1, r: r => pct(r.self_success_pct) }, { l: "Last", r: r => fmtTs(r.last_ts) }, { l: "Public page", r: pubTag }], d.by_class, "No receipts yet.")),
-    h("div", { class: "grid two mt" }, card("Receipts per day (by work date)", lineChart(Object.values(days), [{ k: "code", l: "Code", c: "#45e0a0" }, { k: "normal", l: "Normal", c: "#6aa8ff" }])),
+    h("div", { class: "grid two mt" }, card("Receipts per day (by work date)", lineChart(Object.values(days), [{ k: "code", l: "Code", c: PAL.green }, { k: "normal", l: "Normal", c: PAL.blue }], "receipts")),
       card("Harnesses / tools", table([{ l: "Harness", f: "harness", k: 1 }, { l: "Receipts", f: "receipts", n: 1 }, { l: "Devices", f: "devices", n: 1 }], d.by_harness, "No data."))),
     sec("Models"), card(null, table([{ l: "Model", f: "model", k: 1 }, { l: "Mode", r: r => modeName(r.variant) }, { l: "Receipts", f: "receipts", n: 1 }, { l: "Devices", f: "devices", n: 1 }, { l: "Self success", n: 1, r: r => pct(r.self_success_pct) }, { l: "Avg duration", n: 1, r: r => r.avg_duration_s == null ? "-" : r.avg_duration_s + " s" }, { l: "Avg output tokens", f: "avg_tokens_out", n: 1 }, { l: "Cost $", f: "cost_usd", n: 1 }], d.by_model, "No data.")),
     sec("Quality of the data", "how much of each optional field people send"), card(null, table([{ l: "Mode", r: r => modeName(r.variant) }, { l: "Receipts", f: "receipts", n: 1 }, { l: "Subtype", n: 1, r: r => ratio(r.with_subtype, r.receipts) }, { l: "Tokens", n: 1, r: r => ratio(r.with_tokens, r.receipts) }, { l: "tokens measured", n: 1, r: r => num(r.tokens_measured) }, { l: "Duration", n: 1, r: r => ratio(r.with_duration, r.receipts) }, { l: "measured", n: 1, r: r => num(r.duration_measured) }, { l: "inferred", n: 1, r: r => num(r.duration_inferred) }, { l: "Cost", n: 1, r: r => ratio(r.with_cost, r.receipts) }], d.data_quality, "No data.")),
@@ -236,12 +263,12 @@ async function renderTraffic(my){ let d;
       kp("Unique clients", num(t.unique_clients), num(m.agent_clients) + " agent / " + num(m.browsers) + " browser / " + num(m.crawlers) + " crawler / " + num(m.scripts) + " script requests"),
       kp("Data sent", bytes(m.bytes), "response bodies"), kp("Latency p50 / p95", ms(m.p50_ms) + " / " + ms(m.p95_ms), "p99 " + ms(m.p99_ms) + " - avg " + ms(m.avg_ms) + " - max " + ms(m.max_ms)),
       kp("Product activity", num(act.receipts) + " receipts", num(act.outcomes) + " outcomes - " + num(act.new_devices) + " new devices")),
-    sec("Volume"), card("Requests per interval", lineChart(d.series, [{ k: "requests", l: "All", c: "#6aa8ff" }, { k: "ok", l: "2xx", c: "#45e0a0" }, { k: "redirect", l: "3xx", c: "#93a0ad" }, { k: "rejected", l: "Rejected", c: "#ffd76a" }, { k: "not_found", l: "404", c: "#b394ff" }, { k: "server_error", l: "5xx", c: "#ff7a8a" }])),
+    sec("Volume"), card("Requests per interval", lineChart(d.series, [{ k: "requests", l: "All", c: PAL.blue }, { k: "ok", l: "2xx", c: PAL.green }, { k: "redirect", l: "3xx", c: PAL.grey }, { k: "rejected", l: "Rejected", c: PAL.yellow }, { k: "not_found", l: "404", c: PAL.purple }, { k: "server_error", l: "5xx", c: PAL.red }], "req")),
     h("div", { class: "grid two mt" },
-      card("Latency (ms)", lineChart(d.series.map(p => ({ ...p, avg_ms: p.avg_ms || 0, p95_ms: p.p95_ms || 0, max_ms: p.max_ms || 0 })), [{ k: "avg_ms", l: "Average", c: "#45e0a0" }, { k: "p95_ms", l: "p95", c: "#ffd76a" }, { k: "max_ms", l: "Max", c: "#ff7a8a" }])),
+      card("Latency (ms)", lineChart(d.series.map(p => ({ ...p, avg_ms: p.avg_ms || 0, p95_ms: p.p95_ms || 0, max_ms: p.max_ms || 0 })), [{ k: "avg_ms", l: "Average", c: PAL.green }, { k: "p95_ms", l: "p95", c: PAL.yellow }, { k: "max_ms", l: "Max", c: PAL.red }], "ms")),
       card(d.window.interval_minutes >= 60 ? "Unique clients per interval" : "Who is calling", d.window.interval_minutes >= 60
-        ? lineChart(d.series.map(p => ({ ...p, unique_clients: p.unique_clients || 0 })), [{ k: "unique_clients", l: "Unique clients", c: "#b394ff" }])
-        : lineChart(d.series, [{ k: "agent_clients", l: "Agent clients", c: "#45e0a0" }, { k: "browsers", l: "Browsers", c: "#6aa8ff" }, { k: "crawlers", l: "Crawlers", c: "#ffd76a" }, { k: "scripts", l: "Scripts", c: "#ff7a8a" }]))),
+        ? lineChart(d.series.map(p => ({ ...p, unique_clients: p.unique_clients || 0 })), [{ k: "unique_clients", l: "Unique clients", c: PAL.purple }], "clients")
+        : lineChart(d.series, [{ k: "agent_clients", l: "Agent clients", c: PAL.green }, { k: "browsers", l: "Browsers", c: PAL.blue }, { k: "crawlers", l: "Crawlers", c: PAL.yellow }, { k: "scripts", l: "Scripts", c: PAL.red }], "req"))),
     sec("Sources"), h("div", { class: "grid two" }, channelsCard(d), card("Callers (user agent)", table([{ l: "Agent", f: "key" }, ...outCols], d.by_agent))),
     sec("Routes and paths"), h("div", { class: "grid two" }, card("By route", table([{ l: "Route", f: "key", k: 1 }, ...outCols], d.by_route)), card("Status codes", table([{ l: "Status", r: r => h("span", { class: "tag " + (+r.key >= 500 || r.key === "0" ? "bad" : +r.key >= 400 ? "warn" : "good") }, r.key === "0" ? "none" : r.key) }, { l: "Meaning", f: "name" }, { l: "Requests", f: "requests", n: 1 }, { l: "Avg", n: 1, r: r => ms(r.avg_ms) }, { l: "p95", n: 1, r: r => ms(r.p95_ms) }, { l: "Data", n: 1, r: r => bytes(r.bytes) }], d.statuses))),
     h("div", { class: "grid two mt" }, card("Top paths", table(pathCols, d.top_paths, hidden)), card("Paths with the most errors and refusals", table(pathCols, d.error_paths, hidden || "No errors in this range."))),
