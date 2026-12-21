@@ -62,7 +62,7 @@ func (sg *signer) header(uri string, body []byte) string {
 func (s *Server) writeSigned(w http.ResponseWriter, r *http.Request, code int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
-		writeErr(w, &apiErr{500, "encoding failed"})
+		writeErr(w, &apiErr{Code: 500, Msg: "encoding failed"})
 		return
 	}
 	body = append(body, '\n')

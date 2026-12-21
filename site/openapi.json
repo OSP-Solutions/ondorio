@@ -751,7 +751,7 @@
     "/v1/receipts/batch": {
       "post": {
         "summary": "Upload imported history in bulk",
-        "description": "Up to 50 items per call, each a task card whose occurred_at is more than 6 hours ago (past work), with an optional client outcome. Same validation as POST /v1/receipts. Counts toward the daily cap (500/device) and an hourly import budget (300/device); cards that do not fit are returned as `deferred` (not stored) to retry later. Imported cards carry no weight until git evidence confirms the work.",
+        "description": "Up to 50 items per call, each a task card whose occurred_at is more than 6 hours ago (past work), with an optional client outcome. Same validation as POST /v1/receipts. Counts toward the imported caps (2000/device/day and 300/device/hour), separate from the 500/day live cap; cards that do not fit are returned as `deferred` (not stored) to retry later. Imported cards carry no weight until git evidence confirms the work.",
         "security": [
           {
             "deviceKey": []

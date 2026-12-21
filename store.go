@@ -148,12 +148,6 @@ func (s *Store) receiptOwner(id string) (string, bool) {
 	return d, true
 }
 
-func (s *Store) receiptsSince(device string, since int64) int {
-	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, device, since).Scan(&n)
-	return n
-}
-
 func (s *Store) insertOutcome(receiptID string, ts int64, o *OutcomeReq) error {
 	_, err := s.db.Exec(`INSERT INTO outcome(receipt_id,ts,source,committed,ci_passed,pr_merged,survived_7d,rewritten,accepted,edited,reused)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, receiptID, ts, o.Source, nb(o.Committed), nb(o.CIPassed), nb(o.PRMerged), nb(o.Survived7d), o.Rewritten,
@@ -366,6 +360,13 @@ func (s *Store) countSinceKind(dev string, since int64, imported int) int {
 	var n int
 	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id=? AND imported=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, dev, imported, since).Scan(&n)
 	return n
+}
+
+// oldestRcv is the receive time of the oldest receipt of a kind (live 0, imported 1) from this device since the given time, or 0.
+func (s *Store) oldestRcv(dev string, since int64, imported int) int64 {
+	var t sql.NullInt64
+	s.db.QueryRow(`SELECT MIN(COALESCE(NULLIF(rcv,0),ts)) FROM receipt WHERE device_id=? AND imported=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, dev, imported, since).Scan(&t)
+	return t.Int64
 }
 
 func (s *Store) dupCount(dev, fp string, since int64) int {

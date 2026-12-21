@@ -16,7 +16,9 @@ import (
 
 const (
 	burstPerHour   = 40   // live receipts from one device in an hour before the rest are quarantined
-	burstImported  = 300  // backdated (imported history) receipts per device per hour; the 500/day cap still applies, and they carry no weight without git evidence
+	burstImported  = 300  // backdated (imported history) receipts per device per hour; they carry no weight without git evidence
+	dailyLive      = 500  // live receipts per device per rolling 24h (imported history is counted separately)
+	dailyImported  = 2000 // imported receipts per device per rolling 24h
 	dupLimit       = 2    // identical cards from one device in 24h before further copies are quarantined
 	contribCap     = 3.0  // max weight a single repo/device can add to one model's tally
 	repNewDevice   = 0.3  // weight of a device on day 0

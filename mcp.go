@@ -174,15 +174,15 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 	switch {
 	case name == "ondorio_register":
 		if !s.newDv.allow(s.ip(r)) {
-			return nil, &apiErr{429, "rate limit exceeded"}
+			return nil, &apiErr{Code: 429, Msg: "rate limit exceeded"}
 		}
 	case isWrite:
 		if !s.write.allow(s.ip(r)) {
-			return nil, &apiErr{429, "rate limit exceeded"}
+			return nil, &apiErr{Code: 429, Msg: "rate limit exceeded"}
 		}
 	default:
 		if !s.read.allow(s.ip(r)) {
-			return nil, &apiErr{429, "rate limit exceeded"}
+			return nil, &apiErr{Code: 429, Msg: "rate limit exceeded"}
 		}
 	}
 	switch name {
@@ -252,7 +252,7 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 				return nil, e
 			}
 			if !s.newDv.allow(s.ip(r)) {
-				return nil, &apiErr{429, "rate limit exceeded: too many new devices from this address, call ondorio_register once and reuse the key"}
+				return nil, &apiErr{Code: 429, Msg: "rate limit exceeded: too many new devices from this address, call ondorio_register once and reuse the key"}
 			}
 			k, id, e := s.register()
 			if e != nil {
@@ -290,7 +290,7 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		}
 		return envelope("ondorio.outcome", map[string]any{"ok": true}), nil
 	}
-	return nil, &apiErr{404, "unknown tool"}
+	return nil, &apiErr{Code: 404, Msg: "unknown tool"}
 }
 
 // mcpInstructions is shown to the model by clients that support server instructions. It is about how to use this server, nothing else.

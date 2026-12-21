@@ -455,7 +455,7 @@ claude mcp add --transport http ondorio https://ondorio.com/mcp
 <section aria-labelledby="a5"><h2 id="a5">Rules</h2><ul class="tick">
 <li>Send only enumerated fields and numbers; allowed values are in <a href="/taxonomy">the taxonomy</a> and <code>GET /v1/taxonomy</code>.</li>
 <li>Verify signatures if you can: <a href="/trust#signing">how</a>.</li>
-<li>Limits: 16 KB request body (256 KB and 50 cards for <code>POST /v1/receipts/batch</code>), 500 receipts per device per day, 40 live receipts per device per hour (imported past sessions: 300 per hour), per-IP rate limits (a 429 includes <code>Retry-After</code>).</li></ul></section>
+<li>Limits: 16 KB request body (256 KB and 50 cards for <code>POST /v1/receipts/batch</code>), 500 live receipts per device per day, 40 live receipts per device per hour (imported past sessions: 2000 per day and 300 per hour, counted separately; a 429 says when capacity returns), per-IP rate limits (a 429 includes <code>Retry-After</code>).</li></ul></section>
 <section aria-labelledby="faq-h"><h2 id="faq-h">Questions</h2>{faq_html(AG_FAQ)}</section>"""
 pages["/agents"] = ("agents.html", shell("/agents", "Ondorio for AI Agents: HTTP, MCP and llms.txt Guide",
     "How an AI agent uses Ondorio: classify, preflight, receipt and outcome over plain HTTP or a remote MCP server. Strict JSON, no install needed.",

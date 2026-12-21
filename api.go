@@ -58,12 +58,13 @@ type cacheEnt struct {
 }
 
 type apiErr struct {
-	Code int
-	Msg  string
+	Code       int
+	Msg        string
+	RetryAfter int // seconds; sent as Retry-After on a 429 (default 30)
 }
 
 func (e *apiErr) Error() string      { return e.Msg }
-func bad(f string, a ...any) *apiErr { return &apiErr{400, fmt.Sprintf(f, a...)} }
+func bad(f string, a ...any) *apiErr { return &apiErr{Code: 400, Msg: fmt.Sprintf(f, a...)} }
 
 // Scope says how much changed (code) or how much text was involved (general). Enumerated buckets only.
 type Scope struct {
@@ -332,18 +333,18 @@ func (s *Server) register() (key, id string, err *apiErr) {
 	h := hashKey(key)
 	id = "dv_" + h[:12]
 	if e := s.st.createDevice(id, h, time.Now().Unix()); e != nil {
-		return "", "", &apiErr{500, "could not register"}
+		return "", "", &apiErr{Code: 500, Msg: "could not register"}
 	}
 	return key, id, nil
 }
 
 func (s *Server) auth(key string) (string, *apiErr) {
 	if !strings.HasPrefix(key, "odk_") || len(key) > 80 {
-		return "", &apiErr{401, "device key required: POST /v1/devices (or tool ondorio_register) to get one"}
+		return "", &apiErr{Code: 401, Msg: "device key required: POST /v1/devices (or tool ondorio_register) to get one"}
 	}
 	id, ok := s.st.deviceByHash(hashKey(key))
 	if !ok {
-		return "", &apiErr{401, "unknown device key"}
+		return "", &apiErr{Code: 401, Msg: "unknown device key"}
 	}
 	return id, nil
 }
@@ -352,11 +353,27 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 	if e := validateCard(c); e != nil {
 		return "", e
 	}
-	if s.st.receiptsSince(dev, time.Now().Add(-24*time.Hour).Unix()) >= 500 {
-		return "", &apiErr{429, "daily receipt limit reached"}
+	now := time.Now()
+	ts, imported := now.Unix(), 0
+	if c.OccurredAt != "" { // the work happened earlier; limits and duplicate checks still use the time it was received
+		if t, err := time.Parse(time.RFC3339, c.OccurredAt); err == nil && now.Sub(t) > 6*time.Hour {
+			ts, imported = t.Unix(), 1
+		}
+	}
+	// Live reports and imported history have separate daily caps, so importing past sessions never blocks reporting today's work.
+	dayAgo := now.Add(-24 * time.Hour).Unix()
+	capDay, kind := dailyLive, "live"
+	if imported == 1 {
+		capDay, kind = dailyImported, "imported"
+	}
+	if s.st.countSinceKind(dev, dayAgo, imported) >= capDay {
+		wait := 3600
+		if oldest := s.st.oldestRcv(dev, dayAgo, imported); oldest > 0 {
+			wait = int(oldest + 24*3600 - now.Unix())
+		}
+		return "", &apiErr{Code: 429, Msg: fmt.Sprintf("daily receipt limit reached: %d %s receipts per device per 24 hours (live and imported are counted separately); capacity returns in about %d minutes", capDay, kind, (wait+59)/60), RetryAfter: max(wait, 1)}
 	}
 	id := "rc_" + rid(10)
-	now := time.Now()
 	tokSrc, durSrc := "", ""
 	if c.Tokens.In+c.Tokens.Out+c.Tokens.Cached > 0 {
 		tokSrc = "reported"
@@ -375,19 +392,13 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 		}
 	}
 	fp := fingerprint(c)
-	ts, imported := now.Unix(), 0
-	if c.OccurredAt != "" { // the work happened earlier; limits and duplicate checks still use the time it was received
-		if t, err := time.Parse(time.RFC3339, c.OccurredAt); err == nil && now.Sub(t) > 6*time.Hour {
-			ts, imported = t.Unix(), 1
-		}
-	}
 	reason := assess(c, s.st.countSinceKind(dev, now.Add(-time.Hour).Unix(), imported), s.st.dupCount(dev, fp, now.Add(-24*time.Hour).Unix()), imported == 1)
 	status := "ok"
 	if reason != "" {
 		status = "quarantined" // stored for review, excluded from every aggregate; the caller still sees a normal 201
 	}
 	if err := s.st.insertReceipt(receiptRec{ID: id, DeviceID: dev, TS: ts, RCV: now.Unix(), Imported: imported, Card: c, Status: status, QReason: reason, FP: fp, TokSrc: tokSrc, DurSrc: durSrc}); err != nil {
-		return "", &apiErr{500, "could not store receipt"}
+		return "", &apiErr{Code: 500, Msg: "could not store receipt"}
 	}
 	return id, nil
 }
@@ -398,13 +409,13 @@ func (s *Server) doOutcome(dev string, o *OutcomeReq) *apiErr {
 	}
 	owner, ok := s.st.receiptOwner(o.ReceiptID)
 	if !ok {
-		return &apiErr{404, "receipt not found"}
+		return &apiErr{Code: 404, Msg: "receipt not found"}
 	}
 	if owner != dev {
-		return &apiErr{403, "receipt belongs to another device"}
+		return &apiErr{Code: 403, Msg: "receipt belongs to another device"}
 	}
 	if err := s.st.insertOutcome(o.ReceiptID, time.Now().Unix(), o); err != nil {
-		return &apiErr{500, "could not store outcome"}
+		return &apiErr{Code: 500, Msg: "could not store outcome"}
 	}
 	return nil
 }
@@ -555,7 +566,7 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 			match["level"] = strings.Join(parts, "+")
 			rows, err := s.st.rows(f)
 			if err != nil {
-				return nil, &apiErr{500, "query failed"}
+				return nil, &apiErr{Code: 500, Msg: "query failed"}
 			}
 			a := aggregate(rows, s.cfg.MinN, q.Variant, s.reputation())
 			if len(a.Models) == 0 {
@@ -633,7 +644,7 @@ func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
 		}
 		rows, err := s.st.rows(f)
 		if err != nil {
-			return nil, &apiErr{500, "query failed"}
+			return nil, &apiErr{Code: 500, Msg: "query failed"}
 		}
 		a := aggregate(rows, s.cfg.MinN, q.Variant, s.reputation())
 		if a.Models == nil {
@@ -696,7 +707,11 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, e *apiErr) {
 	if e.Code == 429 {
-		w.Header().Set("Retry-After", "30")
+		ra := e.RetryAfter
+		if ra <= 0 {
+			ra = 30
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(ra))
 	}
 	writeJSON(w, e.Code, map[string]any{"kind": "ondorio.error", "error": e.Msg})
 }
@@ -903,7 +918,7 @@ func (s *Server) ip(r *http.Request) string {
 func (s *Server) limit(l *limiter, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !l.allow(s.ip(r)) {
-			writeErr(w, &apiErr{429, "rate limit exceeded"})
+			writeErr(w, &apiErr{Code: 429, Msg: "rate limit exceeded"})
 			return
 		}
 		h(w, r)

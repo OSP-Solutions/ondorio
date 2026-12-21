@@ -56,7 +56,7 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 		COALESCE((SELECT MAX(source='client') FROM outcome o WHERE o.receipt_id=r.id),0), (SELECT COUNT(*) FROM outcome o WHERE o.receipt_id=r.id)
 		FROM receipt r WHERE r.device_id=? ORDER BY COALESCE(NULLIF(r.rcv,0),r.ts) DESC LIMIT 20`, dev)
 	if err != nil {
-		writeErr(w, &apiErr{500, "lookup failed"})
+		writeErr(w, &apiErr{Code: 500, Msg: "lookup failed"})
 		return
 	}
 	defer rs.Close()

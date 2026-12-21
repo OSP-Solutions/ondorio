@@ -8,8 +8,8 @@ import (
 
 // POST /v1/receipts/batch: bulk upload of imported history (receipts whose occurred_at is more than 6 hours old), with an
 // optional client outcome per item. One request replaces up to 50 receipt+outcome round trips, so a user with hundreds of past
-// sessions can publish them in seconds. The rules are unchanged: every card is validated like POST /v1/receipts, the daily cap
-// (500/device) and the imported budget (burstImported/hour/device) apply, duplicates are still quarantined silently, and cards
+// sessions can publish them in seconds. The rules are unchanged: every card is validated like POST /v1/receipts, the imported caps
+// (dailyImported/day and burstImported/hour per device) apply, duplicates are still quarantined silently, and cards
 // that do not fit the budget are DEFERRED (not stored, not quarantined) so the client can retry them later.
 
 const batchMax = 50
