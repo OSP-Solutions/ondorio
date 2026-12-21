@@ -27,16 +27,16 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 - Search Console: set `ONDORIO_GSC_TOKEN` in the server `.env`, recreate the container, verify, then submit `https://ondorio.com/sitemap.xml`.
 
 ## Importing past sessions
-`npx ondorio import` reads Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`) logs (or a ChatGPT data export: `--chatgpt=export.zip`) on your machine and prints a report by model and task type; nothing is sent. `--contribute` previews the exact anonymous cards and asks first; `--all` sends them in batches of 25 to `POST /v1/receipts/batch` (resumable). Everyday (non-git) sessions are sent as a task domain only. Cards also carry `scope.autonomy` (one-shot, guided or interactive, from the number of user turns) and, for coding sessions, approach tags only where tool use clearly shows them (plan mode, sub-agents, tests run before the first edit, reads before the first edit). Sessions whose task type cannot be told are held back unless `--include-other`. Coding sessions also get git-checked survival and rewrite signals when old enough; a later `import --contribute` sends updates for sessions already sent. Every import saves a local-only summary (`~/.config/ondorio/history.json`, skip with `--no-history`) that `ondorio preflight` shows as `your_history`. Imported cards have their own budget (300 per device per hour, 500 per day); live receipts keep the stricter 40 per hour. Sessions with no checkable result carry no weight; a commit found in git counts as a self-report. Maintainers' bulk tool: `scripts/import-claude-sessions.js` (see its header).
+`npx ondorio import` reads Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`) logs (or a ChatGPT data export: `--chatgpt=export.zip`) on your machine and prints a report by model and task type; nothing is sent. `--contribute` previews the exact anonymous cards and asks first; `--all` sends them in batches of 25 to `POST /v1/receipts/batch` (resumable). Everyday (non-git) sessions are sent as a task domain only. Cards also carry `scope.autonomy` (one-shot, guided or interactive, from the number of user turns) and, for coding sessions, approach tags only where tool use clearly shows them (plan mode, sub-agents, tests run before the first edit, reads before the first edit). Sessions whose task type cannot be told are held back unless `--include-other`. Coding sessions also get git-checked survival and rewrite signals when old enough; a later `import --contribute` sends updates for sessions already sent. Every import saves a local-only summary (`~/.config/ondorio/history.json`, skip with `--no-history`) that `ondorio preflight` shows as `your_history`. Imported cards have their own budget (300 per device per hour, 2000 per day) that never counts against live receipts, which keep their own limits (40 per hour, 500 per day). Sessions with no checkable result carry no weight; a commit found in git counts as a self-report. Maintainers' bulk tool: `scripts/import-claude-sessions.js` (see its header).
 
 ## Public pages
-`/connect` (setup per client), `/state` (live counts and which task types have results; never per-model figures below the minimum), `/start`, `/try`, `/code-mode`, `/normal-mode`, `/docs`, `/agents`, `/trust`, `/taxonomy`.
+`/connect` (setup per client with a tool picker), `/me` (your own receipts, read with your device key in the browser), `/state` (live counts and which task types have results; never per-model figures below the minimum), `/start`, `/try`, `/code-mode`, `/normal-mode`, `/docs`, `/agents`, `/trust`, `/taxonomy`.
 
 ## Release and deploy
 One script: `scripts/ship.sh test | bump X.Y.Z | deploy | publish | check` (needs `.deploy.env`, gitignored: `HOST=` and `KEY=`). Server-only changes need just `deploy`; client changes also need `bump`, then `publish` (npm and registry, by hand). Details: [docs/release.md](docs/release.md), host layout: [DEPLOY.md](DEPLOY.md).
 
 ## Site pages
-`python3 scripts/gen_pages.py` regenerates the marketing and docs pages in `site/` (they are embedded in the server binary, so rebuild the image after changing them).
+`python3 scripts/gen_pages.py` regenerates the marketing and docs pages in `site/`, plus the shared `site.css` (design tokens, light and dark), `tokens.css` (tokens only, also used by the admin), `glossary.js` (from `GLOSSARY` in the script, used for Docs and first-use tooltips), `_header.html` and `_footer.html` (spliced into the Go-rendered pages, never served) (they are embedded in the server binary, so rebuild the image after changing them).
 
 ## Test
 ```bash
@@ -45,6 +45,11 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 
 ## Docs
 `docs/release.md` (shipping), `docs/integrations.md` (client matrix and directory copy), `docs/launch.md` (one-off launch posts), `docs/testing.md` (try it against a sandbox).
+
+## UI notes
+- One stylesheet (`/site.css`) styles every public page, including the Go-rendered results, `/state` and `/taxonomy`; pages work without JavaScript. The admin keeps its nonce-only script policy and shares only the tokens (`/tokens.css`).
+- Admin: URL-state tabs and filters, needs-attention strip, period-over-period deltas and sparklines, sortable tables, crosshair charts with a colour-blind-safe palette. All text is set with `textContent`.
+- Vocabulary: public copy says "set aside" for what the code calls quarantine; terms are defined in the Docs glossary.
 
 ## Known gaps
 No Claude.ai export importer (needs a sample file); the ChatGPT export importer (`--chatgpt=`) only keeps the last 400 days. Imported coding sessions carry a commit signal (a self-report) and, when old enough and checkable from git, survival (7 days) and rewrite (14 days) signals; squash-merged and unmerged work is left unknown. The `rewritten` share counts every later deletion in the same files, so fast-moving files read as heavily rewritten. Independence counts repos as well as devices. Classifier is keyword-based and English-first. Details of past decisions are in git history.
