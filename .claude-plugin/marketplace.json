@@ -5,7 +5,7 @@
     {
       "name": "ondorio",
       "source": "./plugins/ondorio",
-      "description": "Outcome data for AI agents: check what has worked before a task, record what was done, report how it turned out."
+      "description": "Look up how similar AI tasks turned out, and publish an anonymous result card only when you approve it after the work is verified."
     }
   ]
 }

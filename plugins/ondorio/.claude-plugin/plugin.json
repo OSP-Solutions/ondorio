@@ -1,7 +1,7 @@
 {
   "name": "ondorio",
-  "version": "0.5.9",
-  "description": "Outcome data for AI agents: check what has worked before a task, record what was done, report how it turned out.",
+  "version": "0.6.0",
+  "description": "Look up how similar AI tasks turned out, and publish an anonymous result card only when you approve it after the work is verified.",
   "author": {
     "name": "OSP Solutions"
   },
@@ -13,7 +13,8 @@
     "preflight",
     "git",
     "mcp",
-    "agents"
+    "agents",
+    "consent"
   ],
   "privacyPolicyUrl": "https://ondorio.com/privacy"
 }
