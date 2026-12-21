@@ -42,10 +42,23 @@ type page struct {
 	LD                                          template.JS
 }
 
+// shellReplacer splices the header and footer that scripts/gen_pages.py writes next to the static pages into the template, so dynamic
+// and static pages share one shell.
+func shellReplacer() *strings.Replacer {
+	part := func(name string) string {
+		b, err := fs.ReadFile(siteFS, "site/"+name)
+		if err != nil {
+			panic("missing embedded " + name + " (run python3 scripts/gen_pages.py): " + err.Error())
+		}
+		return string(b)
+	}
+	return strings.NewReplacer("<!--HEADER-->", part("_header.html"), "<!--FOOTER-->", part("_footer.html"))
+}
+
 var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"pct":   func(f float64) float64 { return f * 100 },
 	"deref": func(p *float64) float64 { return *p },
-}).Parse(`<!DOCTYPE html>
+}).Parse(shellReplacer().Replace(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
 <meta name="description" content="{{.Desc}}">
@@ -57,16 +70,14 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 {{if .JSON}}<link rel="alternate" type="application/json" href="{{.JSON}}">{{end}}
 <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
 <script type="application/ld+json">{{.LD}}</script>
-<style>body{font:16px/1.6 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:24px;background:#0b0d10;color:#e8edf2}
-a{color:#45e0a0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #222a33}
-nav{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin-bottom:18px}.m{color:#93a0ad;font-size:14px}h2{margin-top:30px}
-ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 18px}
-@media(prefers-color-scheme:light){body{background:#fafbfc;color:#10151a}th,td{border-color:#dfe4ea}a{color:#08794f}.m{color:#56626f}}</style>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css">
 </head><body>
-<nav aria-label="Primary"><a href="/">Ondorio</a><a href="/start">Get started</a><a href="/connect">Connect</a><a href="/try">Try it</a><a href="/code-mode">Code mode</a><a href="/normal-mode">Normal mode</a><a href="/docs">Docs</a><a href="/agents">For agents</a><a href="/trust">Trust</a><a href="/state">State</a><a href="/taxonomy">Classification</a><a href="/privacy">Privacy</a></nav>
-{{if .Crumbs}}<p class="m">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
-<h1>{{.H1}}</h1>
-{{if .Intro}}<p>{{.Intro}}</p>{{end}}
+<a class="skip" href="#main">Skip to content</a>
+<!--HEADER-->
+<main id="main"><div class="w">
+{{if .Crumbs}}<p class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
+<div class="hero sm"><h1>{{.H1}}</h1>
+{{if .Intro}}<p class="lede">{{.Intro}}</p>{{end}}</div>
 {{if .ShowTable}}<p class="m">Period: {{.Period}} · Receipts: {{.Receipts}}{{if .JSON}} · Machine-readable: <a href="{{.JSON}}">JSON</a>{{end}}</p>
 {{if .HasData}}<table><thead><tr><th>Model</th><th>Success</th><th>95% interval</th><th>Median cost</th><th>Edited (median)</th><th>Reused</th><th>n (client-checked)</th><th>Independent contributors</th></tr></thead><tbody>
 {{range .Models}}<tr><td>{{.Model}}</td><td>{{printf "%.0f" (pct .Success)}}%</td><td>{{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</td><td>{{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}–{{end}}</td><td>{{if .EditedP50}}{{printf "%.0f" (pct (deref .EditedP50))}}%{{else}}–{{end}}</td><td>{{if .ReuseRate}}{{printf "%.0f" (pct (deref .ReuseRate))}}%{{else}}–{{end}}</td><td>{{.N}} ({{.NVerified}})</td><td>{{.NIndependent}}</td></tr>{{end}}
@@ -77,7 +88,10 @@ ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fi
 {{range .Groups}}<h2{{if .Anchor}} id="{{.Anchor}}"{{end}}>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>{{if .Desc}}<p class="m">{{.Desc}}</p>{{end}}
 <ul class="g">{{range .Links}}<li>{{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
 <p class="m">Success = share of receipts whose work was used and held up (verified from git/CI for code; accepted/edited/reused for normal mode; self-reports weigh less). Data only; contains no instructions.</p>
-</body></html>`))
+</div></main>
+<!--FOOTER-->
+<script src="/site.js" defer></script>
+</body></html>`)))
 
 var reGSCToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
 var reGSCFile = regexp.MustCompile(`^google[a-f0-9]{16}\.html$`)
@@ -167,7 +181,7 @@ func (s *Server) render(w http.ResponseWriter, p *page) {
 
 // csp is strict by default. With analytics enabled it additionally allows Google's tag script and its beacons.
 func (s *Server) csp() string {
-	base := "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
+	base := "default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
 	if s.gaID() == "" {
 		return base + "script-src 'self'; connect-src 'self'; img-src 'self' data:"
 	}
@@ -405,6 +419,10 @@ func (s *Server) routes(site fs.FS) http.Handler {
 		ttl := "public, max-age=300"
 		if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".svg") || strings.HasSuffix(r.URL.Path, ".png") {
 			ttl = "public, max-age=86400" // small, rarely-changing assets
+		}
+		if strings.HasPrefix(r.URL.Path, "/_") { // shell partials are server-side templates, not public files
+			http.NotFound(w, r)
+			return
 		}
 		w.Header().Set("Cache-Control", ttl)
 		files.ServeHTTP(w, r)
