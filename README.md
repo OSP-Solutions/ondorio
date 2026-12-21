@@ -53,3 +53,5 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 
 ## Known gaps
 No Claude.ai export importer (needs a sample file); the ChatGPT export importer (`--chatgpt=`) only keeps the last 400 days. Imported coding sessions carry a commit signal (a self-report) and, when old enough and checkable from git, survival (7 days) and rewrite (14 days) signals; squash-merged and unmerged work is left unknown. The `rewritten` share counts every later deletion in the same files, so fast-moving files read as heavily rewritten. Independence counts repos as well as devices. Classifier is keyword-based and English-first. Details of past decisions are in git history.
+
+<!-- clauderules-verify:zVzwugDQGwvgKVsJDI9CVKjG -->
