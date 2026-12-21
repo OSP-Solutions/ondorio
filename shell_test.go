@@ -35,3 +35,36 @@ func TestSharedShell(t *testing.T) {
 		t.Errorf("csp must allow the shared stylesheet: %s", csp)
 	}
 }
+
+// /me is a static page that reads the visitor's own data with their key: it is noindex, not in the sitemap, and /v1/me summarises all receipts.
+func TestContributionsPage(t *testing.T) {
+	ts, s := testServer(t, 3)
+	defer ts.Close()
+	site, _ := fs.Sub(siteFS, "site")
+	ts.Config.Handler = s.routes(site)
+	code, body, _ := get(t, ts.URL+"/me", googlebot)
+	if code != 200 || !strings.Contains(body, `content="noindex,nofollow"`) || !strings.Contains(body, `src="/me.js"`) || !strings.Contains(body, "npx ondorio me") {
+		t.Fatalf("/me: %d", code)
+	}
+	if _, sm, _ := get(t, ts.URL+"/sitemap.xml", googlebot); strings.Contains(sm, "/me<") {
+		t.Error("/me must not be in the sitemap")
+	}
+	key := register(t, ts.URL)
+	for _, o := range []string{"success", "unknown"} {
+		call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"`+o+`"}`)
+	}
+	_, m := call(t, "GET", ts.URL+"/v1/me", key, "")
+	sum, _ := m["summary"].(map[string]any)
+	if sum["counting"].(float64) != 1 || sum["waiting"].(float64) != 1 || sum["full_weight_in_days"].(float64) <= 0 {
+		t.Fatalf("summary: %v", m["summary"])
+	}
+	waiting := 0
+	for _, r := range m["recent"].([]any) {
+		if r.(map[string]any)["needs_outcome"] == true {
+			waiting++
+		}
+	}
+	if waiting != 1 {
+		t.Fatalf("exactly the unknown live receipt needs an outcome: %v", m["recent"])
+	}
+}

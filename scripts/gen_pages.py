@@ -94,12 +94,18 @@ ul.prog .pt{font-size:var(--fs-13);color:var(--text-muted);white-space:nowrap}ul
 figure.wk{margin:var(--s3) 0}.wk .bars{display:flex;gap:var(--s1);height:170px}
 .wk .col{flex:1;display:flex;flex-direction:column;min-width:0}.wk .t{flex:1;display:flex;align-items:flex-end;border-bottom:1px solid var(--border)}.wk .b{display:block;width:100%;background:var(--accent);border-radius:3px 3px 0 0;min-height:2px}
 .wk .x{font-size:var(--fs-12);color:var(--text-faint);text-align:center;margin-top:var(--s1);overflow:hidden;white-space:nowrap}.wk figcaption{margin-top:var(--s2)}
+/* contributions list (/me) */
+ul.rcpts{list-style:none;padding:0;margin:var(--s3) 0;display:grid;gap:var(--s3)}
+ul.rcpts li{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4)}
+ul.rcpts .head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s2) var(--s3)}ul.rcpts .head strong{flex:1;min-width:0;overflow-wrap:anywhere}
+ul.rcpts p{margin:var(--s1) 0 0;font-size:var(--fs-14);color:var(--text-muted)}ul.rcpts .act{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2);align-items:center}
+button.sm{font:600 var(--fs-13) var(--font);padding:6px 12px;border-radius:var(--r-ctl);border:1px solid var(--border-strong);background:transparent;color:var(--text);cursor:pointer}button.sm:hover{border-color:var(--accent)}button.sm[disabled]{opacity:.5;cursor:default}
 @media(max-width:560px){ul.prog li{grid-template-columns:1fr auto}ul.prog progress{grid-column:1/-1}.wk .x{font-size:10px}}
 """
 
 NAV = [("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
 FOOT = [("/", "Home"), ("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
-        ("/state", "State of the data"), ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/terms", "Terms"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
+        ("/state", "State of the data"), ("/me", "Your contributions"), ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/terms", "Terms"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
 
 
 def header(cur=""):
@@ -115,7 +121,7 @@ OG_IMAGES = {"/code-mode": "og-code-mode.png", "/normal-mode": "og-normal-mode.p
              "/connect": "og-connect.png", "/agents": "og-agents.png", "/trust": "og-trust.png"}
 
 
-def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js=""):
+def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="", noindex=False):
     url = ORIGIN + path
     og_img = ORIGIN + "/" + OG_IMAGES.get(path, "og.png")
     crumbs = ""
@@ -124,6 +130,7 @@ def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="
         ld = ld + [{"@type": "BreadcrumbList", "itemListElement": [
             {"@type": "ListItem", "position": 1, "name": "Ondorio", "item": ORIGIN + "/"},
             {"@type": "ListItem", "position": 2, "name": crumb, "item": url}]}]
+    robots = "noindex,nofollow" if noindex else "index,follow,max-snippet:-1,max-image-preview:large"
     graph = json.dumps({"@context": "https://schema.org", "@graph": ld}, separators=(",", ":"))
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -133,7 +140,7 @@ def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="
 <title>{e(title)}</title>
 <meta name="description" content="{e(desc)}">
 <link rel="canonical" href="{url}">
-<meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
+<meta name="robots" content="{robots}">
 <meta name="theme-color" content="#0b0d10">
 <meta property="og:type" content="{og_type}"><meta property="og:site_name" content="Ondorio">
 <meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}">
@@ -597,6 +604,17 @@ pages["/connect"] = ("connect.html", shell("/connect", "Connect Ondorio to ChatG
         {"@type": "HowToStep", "name": "Copy the URL", "text": "Use " + MCP_URL + " as a remote MCP server with no authentication."},
         {"@type": "HowToStep", "name": "Add it to your assistant", "text": "Add a custom connector or MCP server in your client and paste the URL."},
         {"@type": "HowToStep", "name": "Ask it", "text": "Ask the assistant to use Ondorio to check what has worked for your kind of task."}]}, faq_ld(CN_FAQ)], crumb="Connect"))
+
+# ------------------------------------------------------------------ ME
+me_body = """<div class="hero sm"><h1>Your <em>contributions</em></h1>
+<p class="lede">What happened to the reports sent from this browser: which ones count toward public results, and what the others are waiting for. Only you can see this; it is read with the anonymous key stored in this browser.</p></div>
+<div id="me-root" aria-live="polite"><p class="m">Loading your contributions…</p></div>
+<noscript><p class="msg err">This page needs JavaScript to read your key from this browser. Without it, run <code>npx ondorio me</code> in a terminal.</p></noscript>
+<section aria-labelledby="cli-h"><h2 id="cli-h">Using the command line client?</h2>
+<p>Your reports use a key kept on your machine, not in this browser. See them with <code>npx ondorio me</code>, and check pending ones with <code>npx ondorio status</code>. The key never needs to be typed into a web page.</p></section>"""
+pages["/me"] = ("me.html", shell("/me", "Your Contributions | Ondorio",
+    "See what happened to the reports you sent to Ondorio from this browser: which count toward results and what the others are waiting for.",
+    me_body, [], crumb="Your contributions", extra_js='<script src="/me.js" defer></script>', noindex=True))
 
 # ------------------------------------------------------------------ write
 for path, (fname, content) in pages.items():

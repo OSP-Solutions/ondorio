@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"time"
 )
@@ -20,6 +21,8 @@ type meReceipt struct {
 	Outcome  bool   `json:"has_outcome"`
 	Counts   bool   `json:"counts"`
 	Why      string `json:"why"`
+	// NeedsOutcome is true for a live receipt that carries no weight only because no outcome has been reported (the page offers a one-click report).
+	NeedsOutcome bool `json:"needs_outcome"`
 }
 
 // receiptWhy says whether a receipt carries weight in the results and, if not, what is missing. The order follows evaluate().
@@ -54,14 +57,14 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 	q(`SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE r.device_id=?`, &withOutcome)
 	rs, err := s.st.db.Query(`SELECT r.id, COALESCE(NULLIF(r.rcv,0),r.ts), r.variant, r.task_type, r.model, r.imported, r.self_outcome, r.status, r.qreason, r.derived,
 		COALESCE((SELECT MAX(source='client') FROM outcome o WHERE o.receipt_id=r.id),0), (SELECT COUNT(*) FROM outcome o WHERE o.receipt_id=r.id)
-		FROM receipt r WHERE r.device_id=? ORDER BY COALESCE(NULLIF(r.rcv,0),r.ts) DESC LIMIT 20`, dev)
+		FROM receipt r WHERE r.device_id=? ORDER BY COALESCE(NULLIF(r.rcv,0),r.ts) DESC`, dev)
 	if err != nil {
 		writeErr(w, &apiErr{Code: 500, Msg: "lookup failed"})
 		return
 	}
 	defer rs.Close()
 	recent := []meReceipt{}
-	counted := 0
+	counted, counting, waiting, reduced := 0, 0, 0, 0
 	for rs.Next() {
 		var m meReceipt
 		var ts int64
@@ -72,16 +75,29 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 		}
 		m.When, m.Imported, m.Outcome = time.Unix(ts, 0).UTC().Format("2006-01-02"), imp == 1, n > 0
 		m.Counts, m.Why = receiptWhy(status, qr, m.Self, derived, m.Imported, cl == 1, n > 0, weight)
-		if m.Counts {
-			counted++
+		m.NeedsOutcome = status == "ok" && !m.Counts && !m.Imported && m.Self == "unknown" && n == 0
+		switch {
+		case m.Counts:
+			counting++
+			if weight < 1 {
+				reduced++
+			}
+		case status == "ok":
+			waiting++
 		}
-		recent = append(recent, m)
+		if len(recent) < 20 { // the list shows the latest 20; the summary counts all of them
+			if m.Counts {
+				counted++
+			}
+			recent = append(recent, m)
+		}
 	}
 	writeJSON(w, 200, envelope("ondorio.me", map[string]any{
 		"device_id":         dev,
 		"registered":        time.Unix(st.Created, 0).UTC().Format("2006-01-02"),
 		"weight":            r3(weight),
 		"receipts":          map[string]any{"total": total, "live": live, "imported": imported, "set_aside": quarantined, "with_outcome": withOutcome},
+		"summary":           map[string]any{"counting": counting, "waiting": waiting, "set_aside": quarantined, "reduced_weight": reduced, "full_weight_in_days": fullWeightDays(weight)},
 		"recent":            recent,
 		"recent_that_count": counted,
 		"note":              "A result is published when " + fmt.Sprint(s.cfg.MinN) + " independent contributors report on one model. Your receipts count toward that once they carry weight; this view shows only your own data.",
@@ -110,4 +126,12 @@ func (s *Store) cellProgress() []cellProgress {
 		out = append(out, c)
 	}
 	return out
+}
+
+// fullWeightDays is how many days remain until a device reaches full weight (0 when it already has).
+func fullWeightDays(w float64) int {
+	if w >= 1 {
+		return 0
+	}
+	return int(math.Ceil((1 - w) * repRampDays / (1 - repNewDevice)))
 }

@@ -84,5 +84,11 @@ ul.prog .pt{font-size:var(--fs-13);color:var(--text-muted);white-space:nowrap}ul
 figure.wk{margin:var(--s3) 0}.wk .bars{display:flex;gap:var(--s1);height:170px}
 .wk .col{flex:1;display:flex;flex-direction:column;min-width:0}.wk .t{flex:1;display:flex;align-items:flex-end;border-bottom:1px solid var(--border)}.wk .b{display:block;width:100%;background:var(--accent);border-radius:3px 3px 0 0;min-height:2px}
 .wk .x{font-size:var(--fs-12);color:var(--text-faint);text-align:center;margin-top:var(--s1);overflow:hidden;white-space:nowrap}.wk figcaption{margin-top:var(--s2)}
+/* contributions list (/me) */
+ul.rcpts{list-style:none;padding:0;margin:var(--s3) 0;display:grid;gap:var(--s3)}
+ul.rcpts li{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4)}
+ul.rcpts .head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s2) var(--s3)}ul.rcpts .head strong{flex:1;min-width:0;overflow-wrap:anywhere}
+ul.rcpts p{margin:var(--s1) 0 0;font-size:var(--fs-14);color:var(--text-muted)}ul.rcpts .act{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2);align-items:center}
+button.sm{font:600 var(--fs-13) var(--font);padding:6px 12px;border-radius:var(--r-ctl);border:1px solid var(--border-strong);background:transparent;color:var(--text);cursor:pointer}button.sm:hover{border-color:var(--accent)}button.sm[disabled]{opacity:.5;cursor:default}
 @media(max-width:560px){ul.prog li{grid-template-columns:1fr auto}ul.prog progress{grid-column:1/-1}.wk .x{font-size:10px}}
 

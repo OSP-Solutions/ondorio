@@ -450,10 +450,10 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("GET /{$}", s.hIndex(site))
 	mux.HandleFunc("GET /code-mode", s.limit(s.pages, s.hPage(site, "code-mode.html")))
 	mux.HandleFunc("GET /normal-mode", s.limit(s.pages, s.hPage(site, "normal-mode.html")))
-	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect"} {
+	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect", "me"} {
 		mux.HandleFunc("GET /"+p, s.limit(s.pages, s.hPage(site, p+".html")))
 	}
-	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/terms.html", "/start.html", "/try.html", "/connect.html", "/index.html"} { // one canonical URL per page
+	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/terms.html", "/start.html", "/try.html", "/connect.html", "/me.html", "/index.html"} { // one canonical URL per page
 		to := strings.TrimSuffix(old, ".html")
 		if old == "/index.html" {
 			to = "/"

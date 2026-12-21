@@ -31,6 +31,7 @@ func testSite() fs.FS {
 		"agents.html":      {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>agents</h1>")},
 		"trust.html":       {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>trust</h1>")},
 		"start.html":       {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>start</h1>")},
+		"me.html":          {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>me</h1>")},
 		"try.html":         {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>try</h1>")},
 		"llms-full.txt":    {Data: []byte("x")}, ".well-known/mcp.json": {Data: []byte("{}")}}
 }
