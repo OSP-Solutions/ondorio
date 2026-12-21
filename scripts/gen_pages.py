@@ -23,9 +23,15 @@ CSS = """/* ---- tokens: one set for every surface; light values override under 
 *{box-sizing:border-box}html{scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent)}.w{max-width:960px;margin:0 auto;padding:0 20px}
-header{padding:16px 0;border-bottom:1px solid var(--border)}header .w{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding:12px 0;border-bottom:1px solid var(--border)}header .w{display:flex;align-items:center;gap:var(--s4)}
 .logo{font-weight:700;letter-spacing:-.02em;color:var(--text);text-decoration:none}.logo span{color:var(--accent)}
-nav a{margin-left:16px;color:var(--text-muted);text-decoration:none;font-size:14px}nav a:hover,nav a[aria-current]{color:var(--text)}
+header .nav{display:flex;align-items:center;gap:var(--s1);margin-left:auto}header .nav>a,header summary{color:var(--text-muted);text-decoration:none;font-size:var(--fs-14);font-weight:500;padding:8px 12px;border-radius:var(--r-ctl);cursor:pointer;list-style:none}
+header summary::-webkit-details-marker{display:none}header summary:after{content:"";display:inline-block;margin-left:6px;border:4px solid transparent;border-top-color:currentColor;vertical-align:-2px}
+header .nav>a:hover,header summary:hover,header [aria-current]{color:var(--text)}header .dd{position:relative}
+header .dd-m{position:absolute;top:calc(100% + 4px);left:0;min-width:200px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s2);z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.18);display:grid}
+header .dd-m a{color:var(--text);text-decoration:none;font-size:var(--fs-14);padding:8px 10px;border-radius:var(--r-ctl)}header .dd-m a:hover,header .dd-m a[aria-current]{background:var(--surface-2)}
+header .cta{margin:0;padding:8px 14px;font-size:var(--fs-14);white-space:nowrap}header .mnav{display:none;position:relative}
+header .mnav summary{border:1px solid var(--border);padding:7px 12px}header .mnav summary:after{display:none}header .mnav .dd-m{right:0;left:auto;min-width:240px}header .mnav h2{font-size:var(--fs-12);text-transform:uppercase;letter-spacing:.08em;color:var(--text-faint);margin:var(--s2) var(--s2) 0}
 .crumbs{font-size:13px;color:var(--text-muted);padding:14px 0 0}.hero{padding:40px 0 30px}
 h1{font-size:clamp(1.9rem,4.6vw,3rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 16px}h1 em{font-style:normal;color:var(--accent)}
 .lede{font-size:1.12rem;color:var(--text-muted);max-width:700px;margin:0 0 24px}
@@ -42,7 +48,7 @@ table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}th,td{t
 ul.tick{list-style:none;padding:0;margin:12px 0}ul.tick li{padding-left:26px;position:relative;margin:8px 0}ul.tick li:before{content:"✓";position:absolute;left:0;color:var(--accent)}
 ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px}
 details{border-bottom:1px solid var(--border);padding:13px 0}summary{cursor:pointer;font-weight:600}details p{color:var(--text-muted);margin:9px 0 0}
-footer{padding:30px 0;border-top:1px solid var(--border);color:var(--text-muted);font-size:14px}:not(pre)>code{overflow-wrap:anywhere}footer .w{display:flex;flex-wrap:wrap;gap:4px 0}footer a{margin-right:12px}footer .note{flex-basis:100%}.note,.m{font-size:13px;color:var(--text-muted)}
+footer{padding:30px 0;border-top:1px solid var(--border);color:var(--text-muted);font-size:14px}:not(pre)>code{overflow-wrap:anywhere}footer .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--s5);width:100%}footer h2{font-size:var(--fs-12);text-transform:uppercase;letter-spacing:.08em;color:var(--text-faint);margin:0 0 var(--s2)}footer ul{list-style:none;margin:0;padding:0;display:grid;gap:var(--s1)}footer a{color:var(--text-muted)}footer a:hover{color:var(--text)}footer .w{display:flex;flex-wrap:wrap;gap:var(--s5)}footer .note{flex-basis:100%;margin:0}.note,.m{font-size:13px;color:var(--text-muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 button.copy{position:absolute;top:8px;right:8px;background:var(--bg);color:var(--text-muted);border:1px solid var(--border);border-radius:7px;padding:3px 9px;font:12px system-ui;cursor:pointer}.cmd button.copy{position:static;margin-left:6px}
 button.copy:hover{color:var(--text)}
@@ -54,8 +60,8 @@ button.p{background:var(--accent);color:var(--on-accent);font-weight:600;border:
 .msg{padding:9px 12px;border-radius:9px;border:1px solid var(--border);margin:8px 0}.msg.err{border-color:var(--danger)}.msg.ok{border-color:var(--accent)}
 .step{counter-increment:s}.step h2:before{content:counter(s);display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:.8em;margin-right:.55em}
 .path{display:block;text-decoration:none;color:inherit}.path:hover .card{border-color:var(--accent)}.path .card{height:100%}
-nav{display:flex;flex-wrap:wrap;gap:4px 0;justify-content:flex-end;min-width:0}
-@media(max-width:560px){nav{justify-content:flex-start}nav a{margin:0 12px 0 0}table{display:block;overflow-x:auto}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}
+@media(max-width:760px){header .nav{display:none}header .mnav{display:block;margin-left:0}header .cta{margin-left:auto}}
+@media(max-width:560px){table{display:block;overflow-x:auto}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}
 /* ---- components ---- */
 .hero.sm{padding:28px 0 18px}.hero.sm h1{font-size:clamp(1.6rem,3.6vw,2.2rem)}.hero.sm .lede{margin:0}
 .badge{display:inline-block;font:600 var(--fs-12)/1 var(--font);padding:4px 8px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-muted);border:1px solid var(--border)}
@@ -103,18 +109,36 @@ button.sm{font:600 var(--fs-13) var(--font);padding:6px 12px;border-radius:var(-
 @media(max-width:560px){ul.prog li{grid-template-columns:1fr auto}ul.prog progress{grid-column:1/-1}.wk .x{font-size:10px}}
 """
 
-NAV = [("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]
-FOOT = [("/", "Home"), ("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust & safety"),
-        ("/state", "State of the data"), ("/me", "Your contributions"), ("/taxonomy", "Classification"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/privacy", "Privacy"), ("/terms", "Terms"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]
+# Primary navigation: three groups and one link, then the call to action. <details> menus work without JavaScript; site.js only closes them on outside click or Escape.
+GROUPS = [("How it works", [("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/trust", "Trust and safety")]),
+          ("Results", [("/state", "State of the data"), ("/taxonomy", "Classification"), ("/me", "Your contributions")]),
+          ("Docs", [("/docs", "Docs"), ("/connect", "Connect"), ("/agents", "For agents")])]
+SINGLE = [("/try", "Try it")]
+FOOT_COLS = [("Product", [("/", "Home"), ("/start", "Get started"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/state", "State of the data"), ("/taxonomy", "Classification"), ("/me", "Your contributions")]),
+             ("Developers", [("/docs", "Docs"), ("/connect", "Connect"), ("/agents", "For agents"), ("/trust", "Trust and safety"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]),
+             ("Legal", [("/privacy", "Privacy"), ("/terms", "Terms")])]
+
+
+def _a(u, n, cur):
+    return '<a href="%s"%s>%s</a>' % (u, ' aria-current="page"' if u == cur else "", n)
 
 
 def header(cur=""):
-    links = "".join('<a href="%s"%s>%s</a>' % (u, ' aria-current="page"' if u == cur else "", n) for u, n in NAV)
-    return f'<header><div class="w"><a class="logo" href="/" aria-label="Ondorio home">ondo<span>rio</span></a><nav aria-label="Primary">{links}</nav></div></header>'
+    dd = ""
+    for name, items in GROUPS:
+        here = any(u == cur for u, _ in items)
+        dd += f'<details class="dd"><summary{" aria-current=" + chr(34) + "page" + chr(34) if here else ""}>{name}</summary><div class="dd-m">' + "".join(_a(u, n, cur) for u, n in items) + "</div></details>"
+    single = "".join(_a(u, n, cur) for u, n in SINGLE)
+    sheet = "".join(f"<h2>{name}</h2>" + "".join(_a(u, n, cur) for u, n in items) for name, items in GROUPS) + "".join(_a(u, n, cur) for u, n in SINGLE)
+    return (f'<header><div class="w"><a class="logo" href="/" aria-label="Ondorio home">ondo<span>rio</span></a>'
+            f'<nav class="nav" aria-label="Primary">{dd}{single}</nav>'
+            f'<a class="btn cta" href="/start">Get started</a>'
+            f'<details class="dd mnav"><summary aria-label="Menu">Menu</summary><div class="dd-m">{sheet}</div></details></div></header>')
 
 
 def footer():
-    return '<footer><div class="w">' + "".join(f'<a href="{u}">{n}</a>' for u, n in FOOT) + '<p class="note">© Ondorio · ondorio.com</p></div></footer>'
+    cols = "".join(f"<div><h2>{t}</h2><ul>" + "".join(f'<li><a href="{u}">{n}</a></li>' for u, n in items) + "</ul></div>" for t, items in FOOT_COLS)
+    return f'<footer><div class="w"><div class="cols">{cols}</div><p class="note">© Ondorio · ondorio.com</p></div></footer>'
 
 
 OG_IMAGES = {"/code-mode": "og-code-mode.png", "/normal-mode": "og-normal-mode.png", "/start": "og-start.png",

@@ -36,3 +36,11 @@
       ". <a href=\"/state\">State of the data</a>";
   }).catch(function () {});
 })();
+
+// Header menus are <details> elements (they work without JavaScript); this closes an open one on outside click or Escape.
+(function () {
+  "use strict";
+  function closeAll(except) { document.querySelectorAll("header details[open]").forEach(function (d) { if (d !== except) d.removeAttribute("open"); }); }
+  document.addEventListener("click", function (e) { closeAll(e.target.closest ? e.target.closest("header details") : null); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAll(null); });
+})();
