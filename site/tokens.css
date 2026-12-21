@@ -1,0 +1,11 @@
+/* ---- tokens: one set for every surface; light values override under prefers-color-scheme ---- */
+:root{--bg:#0b0d10;--surface-1:#12161b;--surface-2:#171d24;--border:#222a33;--border-strong:#2f3a46;
+--text:#e8edf2;--text-muted:#93a0ad;--text-faint:#6f7c89;
+--accent:#45e0a0;--accent-soft:#0f2a20;--on-accent:#04130d;--info:#6aa8ff;--info-soft:#13233a;--warn:#ffd76a;--warn-soft:#33290e;--danger:#ff7a8a;--danger-soft:#3a1a20;
+--c1:#45e0a0;--c2:#6aa8ff;--c3:#ffd76a;--c4:#b394ff;--c5:#ff9f6a;--c6:#7fd4e8;
+--fs-12:12px;--fs-13:13px;--fs-14:14px;--fs-16:16px;--fs-18:18px;--fs-22:22px;--fs-28:28px;--fs-40:40px;
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--r-ctl:6px;--r-card:10px;--r-pill:999px;
+--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:light){:root{--bg:#fafbfc;--surface-1:#fff;--surface-2:#f2f5f8;--border:#dfe4ea;--border-strong:#c5cdd6;
+--text:#10151a;--text-muted:#56626f;--text-faint:#6b7783;--accent:#08794f;--accent-soft:#e3f5ed;--on-accent:#fff;--info:#1d5fd1;--info-soft:#e6eefc;--warn:#8a5a00;--warn-soft:#fdf3d9;--danger:#c4283a;--danger-soft:#fde8eb;
+--c1:#08794f;--c2:#1d5fd1;--c3:#b07a00;--c4:#6b3fd1;--c5:#c4531a;--c6:#0a7f99}}

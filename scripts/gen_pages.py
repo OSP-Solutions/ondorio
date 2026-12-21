@@ -664,6 +664,8 @@ for path, (fname, content) in pages.items():
 
 # shared shell: the stylesheet every page links, and the header/footer the Go-rendered pages splice in (single source of truth)
 open("site/site.css", "w").write(CSS + "\n")
+# the design tokens alone (everything before the first component rule) so the admin can share them without the public pages' element rules
+open("site/tokens.css", "w").write(CSS.split("@media (prefers-reduced-motion", 1)[0].rstrip() + "\n")
 open("site/_header.html", "w").write(header())
 open("site/_footer.html", "w").write(footer())
 print("wrote site.css, _header.html, _footer.html")

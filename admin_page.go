@@ -7,15 +7,16 @@ package main
 const adminHTML = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive"><title>Ondorio admin</title>
+<link rel="stylesheet" href="/tokens.css">
 <style nonce="{{NONCE}}">
-:root{--bg:#0b0d10;--panel:#12161b;--panel2:#171d24;--line:#222a33;--text:#e8edf2;--dim:#93a0ad;--accent:#45e0a0;--blue:#6aa8ff;--yellow:#ffd76a;--red:#ff7a8a;--violet:#b394ff}
+:root{--panel:var(--surface-1);--panel2:var(--surface-2);--line:var(--border);--dim:var(--text-muted);--blue:var(--info);--yellow:var(--warn);--red:var(--danger);--violet:var(--c4)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,sans-serif}
 main{max-width:1320px;margin:0 auto;padding:0 20px 60px}h1{font-size:18px;margin:0;white-space:nowrap}h2{font-size:12px;margin:0 0 10px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
 h3.sec{font-size:15px;margin:26px 0 10px;color:var(--text);display:flex;align-items:baseline;gap:10px}h3.sec small{font-size:12px;font-weight:400;color:var(--dim)}
 input,select,button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:0}
-button{cursor:pointer}button:hover{border-color:#34404c}button.on,button.primary{background:var(--accent);color:#04140d;border-color:var(--accent);font-weight:650}
+button{cursor:pointer}button:hover{border-color:var(--border-strong)}button.on,button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:650}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
-.head{position:sticky;top:0;z-index:5;background:rgba(11,13,16,.94);backdrop-filter:blur(6px);padding:14px 0 10px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.head{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(6px);padding:14px 0 10px;border-bottom:1px solid var(--line);margin-bottom:16px}
 .top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.top .sp{flex:1}.tabs,.pills{display:flex;gap:4px;flex-wrap:wrap}.tabs button{padding:6px 14px}
 .bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin-top:10px}.bar .lbl{font-size:11px;color:var(--dim);display:block;margin-bottom:3px;text-transform:uppercase;letter-spacing:.04em}
 label.f{display:grid;gap:3px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}label.f select,label.f input{text-transform:none;letter-spacing:0;font-size:13px}
@@ -40,7 +41,7 @@ td:first-child,th:first-child{position:sticky;left:0;background:var(--panel)}
 .chartw{position:relative}.tip{position:absolute;top:6px;z-index:3;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;pointer-events:none;white-space:nowrap}.tip b{display:block;margin-bottom:2px;font-weight:600}.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
 button.lg{display:inline-flex;align-items:center;gap:5px;background:none;border:1px solid transparent;color:var(--dim);padding:2px 8px;font-size:12px}button.lg[aria-pressed=false]{opacity:.45;text-decoration:line-through}button.lg i{display:inline-block;width:10px;height:10px;border-radius:2px}
 .delta{font-size:12px;color:var(--dim);margin-top:2px}svg.spark{width:100%;max-width:140px;height:26px;margin-top:6px;display:block}
-.morefilters>summary{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 10px;list-style:none;background:var(--panel2);font-size:13px}.morefilters>summary::-webkit-details-marker{display:none}.morefilters[open]>summary{border-color:#34404c}.morefilters .bar{margin-top:10px}
+.morefilters>summary{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 10px;list-style:none;background:var(--panel2);font-size:13px}.morefilters>summary::-webkit-details-marker{display:none}.morefilters[open]>summary{border-color:var(--border-strong)}.morefilters .bar{margin-top:10px}
 .pw{display:flex;gap:6px}.pw input{flex:1}.banner button{margin-left:10px}
 </style></head><body><main id="app"></main>
 <script nonce="{{NONCE}}">
@@ -57,7 +58,8 @@ function h(tag, attrs){ const el = document.createElement(tag);
   for(const [k, v] of Object.entries(attrs || {})){ if(v === false || v == null) continue; if(k === "class") el.className = v; else if(k === "css") Object.assign(el.style, v); else if(k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : v); }
   for(const kid of [].slice.call(arguments, 2).flat()){ if(kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); } return el; }
 // colour-blind-safe series colours (Okabe-Ito, lightened for the dark background); lines also differ by dash pattern, so colour is never the only cue
-const PAL = { blue: "#56b4e9", green: "#2fbf94", yellow: "#f0e442", red: "#e8743b", purple: "#cc79a7", grey: "#9aa5b1" }, DASH = ["", "7 3", "2 3", "8 3 2 3", "", "7 3"];
+// colour-blind-safe on dark; the light set keeps the same hues but darker so lines and text stay readable on white
+const PAL = matchMedia("(prefers-color-scheme: light)").matches ? { blue: "#0072b2", green: "#00806a", yellow: "#a68a00", red: "#c4501a", purple: "#a8467f", grey: "#5f6b77" } : { blue: "#56b4e9", green: "#2fbf94", yellow: "#f0e442", red: "#e8743b", purple: "#cc79a7", grey: "#9aa5b1" }, DASH = ["", "7 3", "2 3", "8 3 2 3", "", "7 3"];
 const NS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs, text){ const el = document.createElementNS(NS, tag); for(const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v); if(text != null) el.textContent = text; return el; }
 const num = n => (n == null ? 0 : n).toLocaleString("en-US");
@@ -116,7 +118,7 @@ function lineChart(series, lines, unit){ const W = 760, H = 210, L = 44, R = 8, 
     lines.forEach((l, i) => { if(hidden.has(l.k)) return; const d = DASH[i % 6];
       svg.append(sv("polyline", Object.assign({ points: series.map((p, j) => x(j) + "," + y(p[l.k] || 0)).join(" "), fill: "none", stroke: col(l, i), "stroke-width": 2, "stroke-linejoin": "round" }, d ? { "stroke-dasharray": d } : {})));
       if(series.length <= 60) series.forEach((p, j) => svg.append(sv("circle", { cx: x(j), cy: y(p[l.k] || 0), r: 2.2, fill: col(l, i) }))); });
-    cross = sv("line", { x1: 0, x2: 0, y1: T, y2: H - B, stroke: "#9aa5b1", "stroke-opacity": ".6", "stroke-dasharray": "3 3", visibility: "hidden" }); svg.append(cross);
+    cross = sv("line", { x1: 0, x2: 0, y1: T, y2: H - B, stroke: PAL.grey, "stroke-opacity": ".6", "stroke-dasharray": "3 3", visibility: "hidden" }); svg.append(cross);
     const first = vis[0]; if(first){ let pk = 0; series.forEach((p, i) => { if((p[first.k] || 0) > (series[pk][first.k] || 0)) pk = i; }); svg.setAttribute("aria-label", (unit ? unit + ": " : "") + first.l + " peaked at " + num(series[pk][first.k] || 0) + " at " + series[pk].t.replace("T", " ") + ". Hover the chart for exact values."); } else svg.setAttribute("aria-label", "All series hidden"); }
   const at = e => { const b = svg.getBoundingClientRect(); const i = Math.max(0, Math.min(series.length - 1, Math.round(((e.clientX - b.left) / b.width * W - L) / ((W - L - R) / Math.max(1, series.length - 1))))); return { i, b }; };
   svg.addEventListener("pointermove", e => { if(!vis.length) return; const { i, b } = at(e), p = series[i]; cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");

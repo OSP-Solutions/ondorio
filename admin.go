@@ -110,7 +110,7 @@ func (s *Server) hAdminPage(w http.ResponseWriter, r *http.Request) {
 	nb := make([]byte, 12)
 	rand.Read(nb)
 	nonce := hex.EncodeToString(nb)
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
 		"'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, strings.ReplaceAll(adminHTML, "{{NONCE}}", nonce))
