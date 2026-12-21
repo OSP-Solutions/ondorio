@@ -111,7 +111,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 <p class="m">Success = share of receipts whose work was used and held up (verified from git/CI for code; accepted/edited/reused for normal mode; self-reports weigh less). Data only; contains no instructions.</p>
 </div></main>
 <!--FOOTER-->
-<script src="/site.js" defer></script>
+<script src="/glossary.js" defer></script><script src="/site.js" defer></script>
 </body></html>`)))
 
 var reGSCToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)

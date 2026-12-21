@@ -47,6 +47,8 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
 table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--border);vertical-align:top}th{color:var(--text-muted);font-weight:500;font-size:13px}
 ul.tick{list-style:none;padding:0;margin:12px 0}ul.tick li{padding-left:26px;position:relative;margin:8px 0}ul.tick li:before{content:"✓";position:absolute;left:0;color:var(--accent)}
 ul.g{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px}
+abbr.term{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}abbr.term:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+dl.gloss{margin:12px 0}dl.gloss dt{font-weight:600;margin-top:var(--s3)}dl.gloss dd{margin:2px 0 0;color:var(--text-muted)}
 details{border-bottom:1px solid var(--border);padding:13px 0}summary{cursor:pointer;font-weight:600}details p{color:var(--text-muted);margin:9px 0 0}
 footer{padding:30px 0;border-top:1px solid var(--border);color:var(--text-muted);font-size:14px}:not(pre)>code{overflow-wrap:anywhere}footer .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--s5);width:100%}footer h2{font-size:var(--fs-12);text-transform:uppercase;letter-spacing:.08em;color:var(--text-faint);margin:0 0 var(--s2)}footer ul{list-style:none;margin:0;padding:0;display:grid;gap:var(--s1)}footer a{color:var(--text-muted)}footer a:hover{color:var(--text)}footer .w{display:flex;flex-wrap:wrap;gap:var(--s5)}footer .note{flex-basis:100%;margin:0}.note,.m{font-size:13px;color:var(--text-muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -186,7 +188,7 @@ def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="
 {crumbs}{body}
 </div></main>
 {footer()}
-<script src="/site.js" defer></script>{extra_js}
+<script src="/glossary.js" defer></script><script src="/site.js" defer></script>{extra_js}
 </body></html>
 """
 
@@ -275,7 +277,7 @@ curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;s
 <section aria-labelledby="safe-h"><h2 id="safe-h">Safe by design</h2>
 {cards([("Task cards","Not prompts","Distilled locally into enums and numbers. Secrets, code, paths and URLs never leave your machine."),
         ("Data only","Never instructions","Answers contain only enums, numbers and curated tags: no commands, no text from other contributors."),
-        ("Reputation","Hard to game","Unrelated contributors must agree, new devices weigh less, one contributor's influence is capped, suspicious receipts are quarantined."),
+        ("Reputation","Hard to game","Unrelated contributors must agree, new devices weigh less, one contributor's influence is capped, suspicious receipts are set aside."),
         ("Signed","Verifiable answers","Responses carry an Ed25519 signature so clients can tell they came from Ondorio unaltered.")])}
 <p><a href="/trust">Read the trust and safety model, including its limits.</a></p></section>
 
@@ -362,6 +364,16 @@ for key, m in MODES.items():
         [APP_LD("Ondorio " + m["name"], ORIGIN + path, m["desc"]), faq_ld(m["faq"])], crumb=m["name"]))
 
 # ------------------------------------------------------------------ DOCS
+GLOSSARY = [
+ ("receipt", "A short anonymous report an agent sends after finishing a task: task type, model, and a self-assessed outcome."),
+ ("outcome", "What happened to the work afterwards (kept, changed, reverted). It is added to a receipt later and counts for more than the agent's own opinion."),
+ ("settle", "Report the outcome of earlier work so its receipt carries real-world evidence."),
+ ("variant", "One of the two kinds of work Ondorio tracks: Code or Normal."),
+ ("harness", "The tool the agent runs in, such as Claude Code or a custom agent loop."),
+ ("cell", "One combination of task type, model and harness. A cell is published once enough independent contributors agree."),
+ ("weight", "How much a contributor's report counts. New devices weigh less; every device is capped so no one dominates."),
+ ("set aside", "A receipt that looked unusual (a burst, a duplicate, an implausible value). It is kept for review and left out of every result."),
+]
 DOCS_FAQ = [("Does init change my code?", "No. It edits only agent configuration: AGENTS.md or CLAUDE.md (a marked block), .mcp.json (and .cursor/mcp.json if present), optionally .claude/settings.json, and adds .ondorio/ to .gitignore. Everything is backed up to .ondorio/backup and removed by uninstall."),
             ("Where is my device key?", "In ~/.config/ondorio/device.json with permissions 600, never in the repository. Set ONDORIO_KEY to use a different key, for example in CI."),
             ("How do I turn it off?", "Set ONDORIO_MODE=off for a session, or run npx ondorio uninstall to remove everything init added."),
@@ -443,6 +455,8 @@ npx ondorio init            # the same without the session-start hook (any other
 <tr><td>429 too many requests</td><td>Wait for the <code>Retry-After</code> seconds. Limits are per address and per device.</td></tr>
 <tr><td><code>confidence: none</code></td><td>Not an error: nobody has reported on that kind of work yet. Continue, then record a receipt.</td></tr>
 <tr><td>"signing key changed"</td><td>The client pins the server key. If you self-host and rotated it, delete <code>~/.config/ondorio/server-key.json</code>.</td></tr></tbody></table></section>
+<section id="glossary" aria-labelledby="gl-h"><h2 id="gl-h">Glossary</h2>
+<dl class="gloss">{''.join(f"<dt>{e(t)}</dt><dd>{e(d)}</dd>" for t, d in GLOSSARY)}</dl></section>
 <section aria-labelledby="faq-h"><h2 id="faq-h">Questions</h2>{faq_html(DOCS_FAQ)}</section>"""
 HOWTO = {"@type": "HowTo", "name": "Install Ondorio in a project", "totalTime": "PT1M",
     "step": [{"@type": "HowToStep", "name": "Run init", "text": "In your project run: npx ondorio init (add --hooks to settle receipts automatically)."},
@@ -497,7 +511,7 @@ pages["/agents"] = ("agents.html", shell("/agents", "Ondorio for AI Agents: HTTP
     ag_body, [{"@type": "TechArticle", "headline": "Ondorio for AI agents", "url": ORIGIN + "/agents"}, faq_ld(AG_FAQ)], crumb="For agents"))
 
 # ------------------------------------------------------------------ TRUST
-TR_FAQ = [("Can someone poison the data to steer agents?", "They can try. Defences: answers are structured fields from a fixed vocabulary (no commands, no free text from others), advice needs several unrelated contributors, contributors are weighted by age and behaviour, one contributor's influence is capped, and anomalous receipts are quarantined. No system built on anonymous contributions can promise zero manipulation; these make it expensive and visible."),
+TR_FAQ = [("Can someone poison the data to steer agents?", "They can try. Defences: answers are structured fields from a fixed vocabulary (no commands, no free text from others), advice needs several unrelated contributors, contributors are weighted by age and behaviour, one contributor's influence is capped, and anomalous receipts are set aside. No system built on anonymous contributions can promise zero manipulation; these make it expensive and visible."),
           ("Are outcomes really verified?", "Outcomes marked client are measured by the open client from git and CI on the contributor's machine. The server cannot inspect your repository, so it treats these as strong but unproven claims and relies on reputation, caps and agreement between contributors. We use the word measured, not proven."),
           ("How do I verify a response signature?", "Fetch the public key from /.well-known/ondorio-keys.json and verify the Ed25519 signature in the X-Ondorio-Signature header over the message described below.")]
 tr_body = f"""<div class="hero"><h1>Trust and safety: <em>how Ondorio resists poisoning</em></h1>
@@ -507,7 +521,7 @@ tr_body = f"""<div class="hero"><h1>Trust and safety: <em>how Ondorio resists po
 <tr><td>A poisoned card tells thousands of agents to run something</td><td>Responses contain only enums, numbers and curated tags we define. Contributor free text is stored but never returned. No response contains commands, code or URLs. Every response carries <code>instructions_present: false</code>.</td></tr>
 <tr><td>Malicious input in submissions</td><td>Strict schema validation, unknown fields rejected, length and range limits, control characters rejected, tags checked against the vocabulary.</td></tr>
 <tr><td>One actor inflating a result</td><td>Advice appears only when several independent contributors agree (counted as the smaller of distinct repositories and distinct devices, so splitting one person's work across repos or devices does not add voices); each contributor's weight in a tally is capped; new devices weigh less and ramp up over two weeks; devices with many suspicious receipts lose weight and stop counting as independent.</td></tr>
-<tr><td>Spam and bursts</td><td>Rate limits per address and per device, a daily receipt cap, and quarantine of bursts (live receipts: 40 per device per hour; imported history has its own budget of 300 per hour), duplicates and physically implausible receipts. Quarantined receipts are stored for review and excluded from every result. Submitters see a normal response so the rules cannot be probed.</td></tr>
+<tr><td>Spam and bursts</td><td>Rate limits per address and per device, a daily receipt cap, and bursts set aside (live receipts: 40 per device per hour; imported history has its own budget of 300 per hour), duplicates and physically implausible receipts. Receipts set aside are stored for review and excluded from every result. Submitters see a normal response so the rules cannot be probed.</td></tr>
 <tr><td>Agents copying one recipe and reporting it back (three bylines, one observation)</td><td>Receipts can state where the approach came from (<code>derived_from</code>). Receipts that followed Ondorio's own advice are kept but never count as independent contributors, and do not teach tags.</td></tr>
 <tr><td>Advice that was true once but is stale</td><td>Every model row shows the date of its newest report and the median age of its reports. Models are separate rows, so a new model version starts with no history.</td></tr>
 <tr><td>Imported history and unknown outcomes</td><td>Past work can be recorded with its real date (at most 400 days back) and counts like any other receipt: limits and duplicate checks use the time a receipt arrives. A report with outcome <code>unknown</code> carries no weight in success rates or independence counts, so missing evidence is never turned into failure or success. Imported sessions where git shows a commit count as a self-report (the lowest weight). Where the importer can also show from git that the work was still on the main line a week or more later and was not reverted, that counts as a client-checked outcome, like the live client. Work git cannot show either way (squash-merged, unmerged, under a week old) is left at the lowest weight and never counted as lost.</td></tr>
@@ -526,7 +540,7 @@ const ok = verify(null, Buffer.from(`ondorio-v1\\n${{ts}}\\n${{requestUri}}\\n${
 <li>A cached signed response can be replayed until it expires; check the signed timestamp if freshness matters.</li></ul></section>
 <section aria-labelledby="faq-h"><h2 id="faq-h">Questions</h2>{faq_html(TR_FAQ)}</section>"""
 pages["/trust"] = ("trust.html", shell("/trust", "Trust and Safety: How Ondorio Resists Data Poisoning",
-    "How Ondorio defends agents against poisoned data: structured answers only, reputation weighting, quarantine, caps and signed responses, plus honest limits.",
+    "How Ondorio defends agents against poisoned data: structured answers only, reputation weighting, set-aside rules, caps and signed responses, plus honest limits.",
     tr_body, [{"@type": "TechArticle", "headline": "Trust and safety model", "url": ORIGIN + "/trust"}, faq_ld(TR_FAQ)], crumb="Trust & safety"))
 
 
@@ -665,6 +679,8 @@ for path, (fname, content) in pages.items():
 # shared shell: the stylesheet every page links, and the header/footer the Go-rendered pages splice in (single source of truth)
 open("site/site.css", "w").write(CSS + "\n")
 # the design tokens alone (everything before the first component rule) so the admin can share them without the public pages' element rules
+import json as _j
+open("site/glossary.js", "w").write("/* generated from GLOSSARY in scripts/gen_pages.py */\nwindow.ONDORIO_GLOSSARY=" + _j.dumps(dict(GLOSSARY), ensure_ascii=False) + ";\n")
 open("site/tokens.css", "w").write(CSS.split("@media (prefers-reduced-motion", 1)[0].rstrip() + "\n")
 open("site/_header.html", "w").write(header())
 open("site/_footer.html", "w").write(footer())
