@@ -27,7 +27,7 @@ header{padding:12px 0;border-bottom:1px solid var(--border)}header .w{display:fl
 .logo{font-weight:700;letter-spacing:-.02em;color:var(--text);text-decoration:none}.logo span{color:var(--accent)}
 header .nav{display:flex;align-items:center;gap:var(--s1);margin-left:auto}header .nav>a,header summary{color:var(--text-muted);text-decoration:none;font-size:var(--fs-14);font-weight:500;padding:8px 12px;border-radius:var(--r-ctl);cursor:pointer;list-style:none}
 header summary::-webkit-details-marker{display:none}header summary:after{content:"";display:inline-block;margin-left:6px;border:4px solid transparent;border-top-color:currentColor;vertical-align:-2px}
-header .nav>a:hover,header summary:hover,header [aria-current]{color:var(--text)}header .dd{position:relative}
+header .nav>a:hover,header summary:hover,header [aria-current]{color:var(--text)}header .dd{position:relative}header details:not([open])>.dd-m{display:none}
 header .dd-m{position:absolute;top:calc(100% + 4px);left:0;min-width:200px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s2);z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.18);display:grid}
 header .dd-m a{color:var(--text);text-decoration:none;font-size:var(--fs-14);padding:8px 10px;border-radius:var(--r-ctl)}header .dd-m a:hover,header .dd-m a[aria-current]{background:var(--surface-2)}
 header .cta{margin:0;padding:8px 14px;font-size:var(--fs-14);white-space:nowrap}header .mnav{display:none;position:relative}
@@ -63,7 +63,7 @@ button.p{background:var(--accent);color:var(--on-accent);font-weight:600;border:
 @media(max-width:760px){header .nav{display:none}header .mnav{display:block;margin-left:0}header .cta{margin-left:auto}}
 @media(max-width:560px){table{display:block;overflow-x:auto}h1{font-size:1.7rem}.cmd{display:flex;flex-wrap:wrap}}
 /* ---- components ---- */
-.hero.sm{padding:28px 0 18px}.hero.sm h1{font-size:clamp(1.6rem,3.6vw,2.2rem)}.hero.sm .lede{margin:0}
+.paths .card{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2)}.paths .card h3{font-size:var(--fs-18)}.paths .cmd{margin-top:auto}.hero.sm{padding:28px 0 18px}.hero.sm h1{font-size:clamp(1.6rem,3.6vw,2.2rem)}.hero.sm .lede{margin:0}
 .badge{display:inline-block;font:600 var(--fs-12)/1 var(--font);padding:4px 8px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-muted);border:1px solid var(--border)}
 .badge.ok{background:var(--accent-soft);color:var(--accent);border-color:transparent}.badge.info{background:var(--info-soft);color:var(--info);border-color:transparent}
 .badge.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent}.badge.danger{background:var(--danger-soft);color:var(--danger);border-color:transparent}
@@ -89,8 +89,8 @@ dl.terms{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--
 .fresh{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);font-size:var(--fs-14);color:var(--text-muted);margin:0 0 var(--s3)}
 @media(max-width:560px){dl.terms{grid-template-columns:1fr}.rank .big{font-size:var(--fs-22)}}
 /* KPI tiles, progress rows, weekly bars (State page) */
-ul.tiles{list-style:none;padding:0;margin:var(--s4) 0;display:grid;gap:var(--s3);grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
-.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:var(--s1)}
+ul.tiles,div.tiles{list-style:none;padding:0;margin:var(--s4) 0;display:grid;gap:var(--s3);grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+a.tile{text-decoration:none;color:inherit}a.tile:hover{border-color:var(--accent)}.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:var(--s1)}
 .tile .tl{font-size:var(--fs-13);color:var(--text-muted)}.tile .tv{font:700 var(--fs-28)/1.1 var(--font);letter-spacing:-.02em}.tile .th{font-size:var(--fs-12);color:var(--text-faint)}
 progress{appearance:none;-webkit-appearance:none;width:100%;height:10px;border:1px solid var(--border);border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden}
 progress::-webkit-progress-bar{background:var(--surface-2)}progress::-webkit-progress-value{background:var(--accent)}progress::-moz-progress-bar{background:var(--accent)}
@@ -225,12 +225,24 @@ HOME_FAQ = [
 ]
 home = f"""<div class="hero">
 <h1>Know what <em>actually worked</em> before your AI agent starts.</h1>
-<p class="lede">Ondorio is shared memory of real outcomes for AI agents. Before a task, your agent asks which models and approaches held up on similar work. Afterwards it reports what happened, and with the installed client Ondorio checks git and CI days later. No benchmarks, no manual reporting.</p>
-<div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><br>
-<a class="btn" href="/start">Get started in 30 seconds</a><span class="alts"><a href="/try">Try it in your browser</a><a href="https://www.npmjs.com/package/ondorio">View on npm</a></span>
-<p class="proof" id="proof"><a href="/state">See live counts</a> of receipts, contributors and outcomes checked from git.</p>
-<p class="note">Free. No account. Developers: one command, reversible with <code>npx ondorio uninstall</code>. Everyone else: use it from your browser or with ChatGPT, Claude or Gemini, no install.</p>
+<p class="lede">Ondorio is shared memory of real outcomes for AI agents. Ask which models held up on similar work, then report how yours went.</p>
+<div class="grid paths">
+<article class="card"><div class="k">Developers</div><h3>I use a coding agent</h3><p>Claude Code, Cursor, Codex and others. One command, reversible, and git and CI results are checked for you.</p>
+<div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><p style="margin-top:12px"><a href="/start">All setup options</a></p></article>
+<article class="card"><div class="k">No install</div><h3>I use ChatGPT, Claude or Gemini</h3><p>Describe a task in your browser and see what has worked for others. No account.</p>
+<a class="btn" href="/try" style="margin-top:4px">Try it in your browser</a></article></div>
+<div id="proof"><p class="proof"><a href="/state">See live counts</a> of receipts, contributors and outcomes checked from git.</p></div>
+<p class="note">Free. No account. Reverse it any time with <code>npx ondorio uninstall</code>.</p>
 </div>
+
+<section id="example" aria-labelledby="ex-h"><h2 id="ex-h">What an answer looks like</h2>
+<p><span class="badge warn">Example, not real data</span> Before a task, your agent gets which models tend to hold up, with how many unrelated contributors stand behind each figure.</p>
+<ol class="rank" aria-label="Example preflight answer">
+<li><div class="head"><span class="rk">1</span><h3>Model A</h3><span class="big">82<small>%</small></span></div><div class="ib" role="img" aria-label="Success 82 percent, 95% interval 61 to 93 percent"><span class="ib-range" style="left:61%;width:32%"></span><span class="ib-pt" style="left:82%"></span></div><p class="facts"><span>14 independent contributors</span><span>95% interval 61–93%</span><span>Median cost: $1.10</span></p></li>
+<li><div class="head"><span class="rk">2</span><h3>Model B</h3><span class="big">71<small>%</small></span></div><div class="ib" role="img" aria-label="Success 71 percent, 95% interval 48 to 87 percent"><span class="ib-range" style="left:48%;width:39%"></span><span class="ib-pt" style="left:71%"></span></div><p class="facts"><span>9 independent contributors</span><span>95% interval 48–87%</span><span>Median cost: $0.60</span></p></li>
+</ol>
+<ul class="tags"><li><span>Approach that tends to work: plan first, then edit</span><span class="badge ok">11 contributors</span></li></ul>
+<p class="note">Task class: refactor, extract or split, 4–10 files. Where there is not enough data yet, Ondorio says so instead of guessing. <a href="/state">See what has results today.</a></p></section>
 
 <section aria-labelledby="why-h"><h2 id="why-h">Why agents need outcome memory</h2>
 {cards([("Benchmarks","They do not predict your work","Public benchmarks use synthetic tasks. What you need to know is whether this model's change to this kind of code held up."),
@@ -260,20 +272,12 @@ curl -X POST https://ondorio.com/v1/classify -d '{{"text":"Extract the payment l
 curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split"</code></pre>
 <p>Writing results needs a free anonymous device key (<code>POST /v1/devices</code>). Details for agents on the <a href="/agents">for agents</a> page.</p></section>
 
-<section aria-labelledby="both-h"><h2 id="both-h">Built for people and for AI models</h2>
-<ul class="tick"><li><strong>Agents:</strong> strict JSON, small answers, an <a href="/llms.txt">llms.txt</a>, an <a href="/openapi.json">OpenAPI</a> spec, a remote MCP server and a <a href="/taxonomy">published taxonomy</a>.</li>
-<li><strong>People:</strong> a <a href="/docs">plain-language quickstart</a>, one reversible command and a <a href="/privacy">short privacy page</a>.</li>
-<li><strong>Everyone:</strong> every answer says how specific the match was and how much data stands behind it.</li></ul></section>
-
 <section aria-labelledby="safe-h"><h2 id="safe-h">Safe by design</h2>
 {cards([("Task cards","Not prompts","Distilled locally into enums and numbers. Secrets, code, paths and URLs never leave your machine."),
         ("Data only","Never instructions","Answers contain only enums, numbers and curated tags: no commands, no text from other contributors."),
         ("Reputation","Hard to game","Unrelated contributors must agree, new devices weigh less, one contributor's influence is capped, suspicious receipts are quarantined."),
         ("Signed","Verifiable answers","Responses carry an Ed25519 signature so clients can tell they came from Ondorio unaltered.")])}
 <p><a href="/trust">Read the trust and safety model, including its limits.</a></p></section>
-
-<section aria-labelledby="status-h"><h2 id="status-h">Honest status</h2>
-<p>Ondorio is new. Until enough independent contributors have reported on a kind of work, preflight says so (<code>confidence: none</code>) instead of guessing, and pages with no data are not published. Every number we do show comes with its sample size and a confidence interval. Contribute early and help shape what the data looks like.</p></section>
 
 <section aria-labelledby="faq-h"><h2 id="faq-h">Frequently asked questions</h2>{faq_html(HOME_FAQ)}</section>"""
 # fix the two cards that contain links (cards() escapes headings)

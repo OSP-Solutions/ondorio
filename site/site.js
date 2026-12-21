@@ -21,7 +21,7 @@
   });
 })();
 
-// Home page: replace the proof line's fallback text with live counts. Same single line, so nothing shifts.
+// Home page: replace the fallback line with three live-count tiles (textContent only). Without JavaScript the line stays.
 (function () {
   "use strict";
   var el = document.getElementById("proof");
@@ -30,10 +30,15 @@
     var s = d && d.stats;
     if (!s || !(s.receipts > 0)) return;
     var n = function (v) { return Number(v).toLocaleString("en-US"); };
-    var v = s.receipts_with_verified_outcome;
-    el.innerHTML = "<b>" + n(s.receipts) + "</b> " + (s.receipts === 1 ? "receipt" : "receipts") + " from <b>" + n(s.devices) + "</b> " +
-      (s.devices === 1 ? "device" : "devices") + (v > 0 ? ", <b>" + n(v) + "</b> with an outcome checked from git" : "") +
-      ". <a href=\"/state\">State of the data</a>";
+    var tile = function (label, value) {
+      var a = document.createElement("a"); a.href = "/state"; a.className = "tile";
+      var l = document.createElement("span"); l.className = "tl"; l.textContent = label;
+      var v = document.createElement("span"); v.className = "tv"; v.textContent = n(value);
+      a.appendChild(l); a.appendChild(v); return a;
+    };
+    var ul = document.createElement("div"); ul.className = "tiles"; ul.setAttribute("role", "group"); ul.setAttribute("aria-label", "Live counts");
+    ul.appendChild(tile("Receipts", s.receipts)); ul.appendChild(tile("Contributors", s.devices)); ul.appendChild(tile("Checked from git", s.receipts_with_verified_outcome || 0));
+    el.replaceChildren(ul);
   }).catch(function () {});
 })();
 

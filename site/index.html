@@ -27,12 +27,24 @@
 <main id="main"><div class="w">
 <div class="hero">
 <h1>Know what <em>actually worked</em> before your AI agent starts.</h1>
-<p class="lede">Ondorio is shared memory of real outcomes for AI agents. Before a task, your agent asks which models and approaches held up on similar work. Afterwards it reports what happened, and with the installed client Ondorio checks git and CI days later. No benchmarks, no manual reporting.</p>
-<div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><br>
-<a class="btn" href="/start">Get started in 30 seconds</a><span class="alts"><a href="/try">Try it in your browser</a><a href="https://www.npmjs.com/package/ondorio">View on npm</a></span>
-<p class="proof" id="proof"><a href="/state">See live counts</a> of receipts, contributors and outcomes checked from git.</p>
-<p class="note">Free. No account. Developers: one command, reversible with <code>npx ondorio uninstall</code>. Everyone else: use it from your browser or with ChatGPT, Claude or Gemini, no install.</p>
+<p class="lede">Ondorio is shared memory of real outcomes for AI agents. Ask which models held up on similar work, then report how yours went.</p>
+<div class="grid paths">
+<article class="card"><div class="k">Developers</div><h3>I use a coding agent</h3><p>Claude Code, Cursor, Codex and others. One command, reversible, and git and CI results are checked for you.</p>
+<div class="cmd" role="group" aria-label="Install command"><b>$</b> <code>npx ondorio init</code></div><p style="margin-top:12px"><a href="/start">All setup options</a></p></article>
+<article class="card"><div class="k">No install</div><h3>I use ChatGPT, Claude or Gemini</h3><p>Describe a task in your browser and see what has worked for others. No account.</p>
+<a class="btn" href="/try" style="margin-top:4px">Try it in your browser</a></article></div>
+<div id="proof"><p class="proof"><a href="/state">See live counts</a> of receipts, contributors and outcomes checked from git.</p></div>
+<p class="note">Free. No account. Reverse it any time with <code>npx ondorio uninstall</code>.</p>
 </div>
+
+<section id="example" aria-labelledby="ex-h"><h2 id="ex-h">What an answer looks like</h2>
+<p><span class="badge warn">Example, not real data</span> Before a task, your agent gets which models tend to hold up, with how many unrelated contributors stand behind each figure.</p>
+<ol class="rank" aria-label="Example preflight answer">
+<li><div class="head"><span class="rk">1</span><h3>Model A</h3><span class="big">82<small>%</small></span></div><div class="ib" role="img" aria-label="Success 82 percent, 95% interval 61 to 93 percent"><span class="ib-range" style="left:61%;width:32%"></span><span class="ib-pt" style="left:82%"></span></div><p class="facts"><span>14 independent contributors</span><span>95% interval 61–93%</span><span>Median cost: $1.10</span></p></li>
+<li><div class="head"><span class="rk">2</span><h3>Model B</h3><span class="big">71<small>%</small></span></div><div class="ib" role="img" aria-label="Success 71 percent, 95% interval 48 to 87 percent"><span class="ib-range" style="left:48%;width:39%"></span><span class="ib-pt" style="left:71%"></span></div><p class="facts"><span>9 independent contributors</span><span>95% interval 48–87%</span><span>Median cost: $0.60</span></p></li>
+</ol>
+<ul class="tags"><li><span>Approach that tends to work: plan first, then edit</span><span class="badge ok">11 contributors</span></li></ul>
+<p class="note">Task class: refactor, extract or split, 4–10 files. Where there is not enough data yet, Ondorio says so instead of guessing. <a href="/state">See what has results today.</a></p></section>
 
 <section aria-labelledby="why-h"><h2 id="why-h">Why agents need outcome memory</h2>
 <div class="grid"><article class="card"><div class="k">Benchmarks</div><h3>They do not predict your work</h3><p>Public benchmarks use synthetic tasks. What you need to know is whether this model's change to this kind of code held up.</p></article><article class="card"><div class="k">Amnesia</div><h3>Every session starts from zero</h3><p>Your agent does not remember that the last three refactors with a plan-first approach survived and the one-shot ones were rewritten.</p></article><article class="card"><div class="k">Guessing</div><h3>Model choice by vibes</h3><p>Cost and speed matter too. Ondorio reports expected cost and time next to how often the work survived.</p></article></div></section>
@@ -57,17 +69,9 @@ curl -X POST https://ondorio.com/v1/classify -d '{"text":"Extract the payment lo
 curl "https://ondorio.com/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split"</code></pre>
 <p>Writing results needs a free anonymous device key (<code>POST /v1/devices</code>). Details for agents on the <a href="/agents">for agents</a> page.</p></section>
 
-<section aria-labelledby="both-h"><h2 id="both-h">Built for people and for AI models</h2>
-<ul class="tick"><li><strong>Agents:</strong> strict JSON, small answers, an <a href="/llms.txt">llms.txt</a>, an <a href="/openapi.json">OpenAPI</a> spec, a remote MCP server and a <a href="/taxonomy">published taxonomy</a>.</li>
-<li><strong>People:</strong> a <a href="/docs">plain-language quickstart</a>, one reversible command and a <a href="/privacy">short privacy page</a>.</li>
-<li><strong>Everyone:</strong> every answer says how specific the match was and how much data stands behind it.</li></ul></section>
-
 <section aria-labelledby="safe-h"><h2 id="safe-h">Safe by design</h2>
 <div class="grid"><article class="card"><div class="k">Task cards</div><h3>Not prompts</h3><p>Distilled locally into enums and numbers. Secrets, code, paths and URLs never leave your machine.</p></article><article class="card"><div class="k">Data only</div><h3>Never instructions</h3><p>Answers contain only enums, numbers and curated tags: no commands, no text from other contributors.</p></article><article class="card"><div class="k">Reputation</div><h3>Hard to game</h3><p>Unrelated contributors must agree, new devices weigh less, one contributor's influence is capped, suspicious receipts are quarantined.</p></article><article class="card"><div class="k">Signed</div><h3>Verifiable answers</h3><p>Responses carry an Ed25519 signature so clients can tell they came from Ondorio unaltered.</p></article></div>
 <p><a href="/trust">Read the trust and safety model, including its limits.</a></p></section>
-
-<section aria-labelledby="status-h"><h2 id="status-h">Honest status</h2>
-<p>Ondorio is new. Until enough independent contributors have reported on a kind of work, preflight says so (<code>confidence: none</code>) instead of guessing, and pages with no data are not published. Every number we do show comes with its sample size and a confidence interval. Contribute early and help shape what the data looks like.</p></section>
 
 <section aria-labelledby="faq-h"><h2 id="faq-h">Frequently asked questions</h2><details><summary>What is Ondorio?</summary><p>Ondorio is shared memory of real outcomes for AI agents. Before a task, an agent asks which models and approaches have held up on similar work. Afterwards it reports what happened, and, with the installed client, Ondorio checks git and CI days later to learn what survived. Without the client, the agent or you report how it went.</p></details><details><summary>Do I need to install anything?</summary><p>No. Ondorio works as plain HTTP and as a remote MCP server at https://ondorio.com/mcp. The optional npm client (npx ondorio init) adds automatic classification from your git diff and automatic checks of git and CI.</p></details><details><summary>What leaves my machine?</summary><p>Only a structured task card: enums, buckets and numbers such as task type, kind of work, size, model, token counts and outcome signals. Never prompts, code, file paths or repository URLs.</p></details><details><summary>Is there data yet?</summary><p>Ondorio is new. Until enough independent contributors have reported on a kind of work, preflight says so (confidence: none) instead of guessing. Early contributors shape what the data looks like.</p></details><details><summary>Can poisoned contributions steer my agent?</summary><p>Answers contain only enums, numbers and curated tags, never commands or text written by other contributors. Advice appears only when several unrelated contributors agree, contributors are weighted by reputation, and responses are cryptographically signed. See the trust page for the limits.</p></details><details><summary>Is it free?</summary><p>Yes. There is no account and no payment today.</p></details><details><summary>Which AI models and tools does it work with?</summary><p>Any model and any agent that can call an HTTP API or MCP server, including tools that read AGENTS.md or CLAUDE.md, such as Claude Code, Cursor and Codex-style agents.</p></details></section>
 </div></main>
