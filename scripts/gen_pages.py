@@ -65,6 +65,23 @@ nav{display:flex;flex-wrap:wrap;gap:4px 0;justify-content:flex-end;min-width:0}
 .callout>:first-child{margin-top:0}.callout>:last-child{margin-bottom:0}.callout.warn{background:var(--warn-soft);border-left-color:var(--warn)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .skip{border-radius:var(--r-ctl)}
+/* interval bar: a point and its 95% interval on a shared 0-100% axis */
+.ib{position:relative;height:10px;border-radius:var(--r-pill);background:var(--surface-2);border:1px solid var(--border);margin:var(--s2) 0}
+.ib-range{position:absolute;top:1px;bottom:1px;border-radius:var(--r-pill);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.ib-pt{position:absolute;top:-3px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--accent)}
+/* ranked rows */
+ol.rank{list-style:none;padding:0;margin:var(--s4) 0;display:grid;gap:var(--s3)}
+.rank li{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4)}
+.rank .head{display:flex;align-items:baseline;gap:var(--s3)}.rank .rk{color:var(--text-faint);font:600 var(--fs-14) var(--mono)}
+.rank h3{margin:0;flex:1;min-width:0;overflow-wrap:anywhere;font-size:var(--fs-18)}.rank .big{font:700 var(--fs-28)/1 var(--font);letter-spacing:-.02em}.rank .big small{font-size:var(--fs-14);color:var(--text-muted);font-weight:500}
+.rank .facts{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);font-size:var(--fs-14);color:var(--text-muted);margin:0}
+.rank details{border:0;padding:var(--s2) 0 0}.rank summary{font-weight:500;font-size:var(--fs-13);color:var(--text-muted)}
+dl.terms{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s4);margin:var(--s2) 0 0;font-size:var(--fs-14)}dl.terms dt{font-weight:600}dl.terms dd{margin:0;color:var(--text-muted)}
+.tags{display:grid;gap:var(--s3);grid-template-columns:repeat(auto-fit,minmax(260px,1fr));list-style:none;padding:0;margin:var(--s3) 0}
+.tags li{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-card);padding:var(--s3) var(--s4);display:flex;justify-content:space-between;gap:var(--s3);align-items:flex-start}
+.tags.pit li{border-left:4px solid var(--warn)}
+.fresh{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);font-size:var(--fs-14);color:var(--text-muted);margin:0 0 var(--s3)}
+@media(max-width:560px){dl.terms{grid-template-columns:1fr}.rank .big{font-size:var(--fs-22)}}
 """
 
 NAV = [("/start", "Get started"), ("/connect", "Connect"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/docs", "Docs"), ("/agents", "For agents"), ("/trust", "Trust")]

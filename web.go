@@ -39,6 +39,8 @@ type page struct {
 	Models                                      []ModelRow
 	Approaches, Pitfalls                        []TagRow
 	Groups                                      []group
+	Related                                     []link
+	Ask, AsOf                                   string
 	LD                                          template.JS
 }
 
@@ -58,6 +60,8 @@ func shellReplacer() *strings.Replacer {
 var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"pct":   func(f float64) float64 { return f * 100 },
 	"deref": func(p *float64) float64 { return *p },
+	"inc":   func(i int) int { return i + 1 },
+	"span":  func(lo, hi float64) float64 { return (hi - lo) * 100 },
 }).Parse(shellReplacer().Replace(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
@@ -78,12 +82,21 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 {{if .Crumbs}}<p class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
 <div class="hero sm"><h1>{{.H1}}</h1>
 {{if .Intro}}<p class="lede">{{.Intro}}</p>{{end}}</div>
-{{if .ShowTable}}<p class="m">Period: {{.Period}} · Receipts: {{.Receipts}}{{if .JSON}} · Machine-readable: <a href="{{.JSON}}">JSON</a>{{end}}</p>
-{{if .HasData}}<table><thead><tr><th>Model</th><th>Success</th><th>95% interval</th><th>Median cost</th><th>Edited (median)</th><th>Reused</th><th>n (client-checked)</th><th>Independent contributors</th></tr></thead><tbody>
-{{range .Models}}<tr><td>{{.Model}}</td><td>{{printf "%.0f" (pct .Success)}}%</td><td>{{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</td><td>{{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}–{{end}}</td><td>{{if .EditedP50}}{{printf "%.0f" (pct (deref .EditedP50))}}%{{else}}–{{end}}</td><td>{{if .ReuseRate}}{{printf "%.0f" (pct (deref .ReuseRate))}}%{{else}}–{{end}}</td><td>{{.N}} ({{.NVerified}})</td><td>{{.NIndependent}}</td></tr>{{end}}
-</tbody></table>
-{{if .Approaches}}<h2>Approaches that tend to work</h2><ul>{{range .Approaches}}<li>{{.Desc}} <span class="m">({{.N}} contributors)</span></li>{{end}}</ul>{{end}}
-{{if .Pitfalls}}<h2>Common pitfalls</h2><ul>{{range .Pitfalls}}<li>{{.Desc}} <span class="m">({{.N}} contributors)</span></li>{{end}}</ul>{{end}}
+{{if .ShowTable}}<p class="fresh"><span>Period: {{.Period}}</span><span>Reports: {{.Receipts}}</span>{{if .AsOf}}<span>Newest report: {{.AsOf}}</span>{{end}}<span>A model is shown once {{.MinN}} independent contributors have reported it</span>{{if .JSON}}<span>Machine-readable: <a href="{{.JSON}}">JSON</a></span>{{end}}</p>
+{{if .HasData}}<div class="callout"><strong>How to read this.</strong> Models are ranked by success: the share of reports whose work was used and held up. Success is a rate; with few reports it is uncertain, which the bar shows.
+<dl class="terms"><dt>Bar</dt><dd>The dot is the success rate, the shaded range its 95% interval, on a 0–100% scale. A wide range means few reports.</dd>
+<dt>Contributors</dt><dd>Unrelated people behind the figure. This is the number to trust, more than the total.</dd>
+<dt>Median cost</dt><dd>Typical cost per task in US dollars, where reported.</dd></dl></div>
+<ol class="rank">
+{{range $i, $m := .Models}}<li><div class="head"><span class="rk">{{inc $i}}</span><h3>{{.Model}}</h3><span class="big">{{printf "%.0f" (pct .Success)}}<small>%</small></span></div>
+<div class="ib" role="img" aria-label="Success {{printf "%.0f" (pct .Success)}} percent, 95% interval {{printf "%.0f" (pct .CILo)}} to {{printf "%.0f" (pct .CIHi)}} percent"><span class="ib-range" style="left:{{printf "%.1f" (pct .CILo)}}%;width:{{printf "%.1f" (span .CILo .CIHi)}}%"></span><span class="ib-pt" style="left:{{printf "%.1f" (pct .Success)}}%"></span></div>
+<p class="facts"><span>{{.NIndependent}} independent contributors</span><span>95% interval {{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</span><span>Median cost: {{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}not reported{{end}}</span></p>
+<details><summary>More detail</summary><dl class="terms"><dt>Reports</dt><dd>{{.N}} in total, {{.NVerified}} client-checked from git</dd>{{if .EditedP50}}<dt>Edited (median)</dt><dd>{{printf "%.0f" (pct (deref .EditedP50))}}% of the output changed by hand</dd>{{end}}{{if .ReuseRate}}<dt>Reused</dt><dd>{{printf "%.0f" (pct (deref .ReuseRate))}}% of outputs reused later</dd>{{end}}{{if .AsOf}}<dt>Newest report</dt><dd>{{.AsOf}}, median age {{.MedianAgeD}} days</dd>{{end}}</dl></details></li>{{end}}
+</ol>
+{{if .Approaches}}<h2>Approaches that tend to work</h2><ul class="tags">{{range .Approaches}}<li><span>{{.Desc}}</span><span class="badge ok">{{.N}} contributors</span></li>{{end}}</ul>{{end}}
+{{if .Pitfalls}}<h2>Common pitfalls</h2><ul class="tags pit">{{range .Pitfalls}}<li><span>{{.Desc}}</span><span class="badge warn">{{.N}} contributors</span></li>{{end}}</ul>{{end}}
+{{if .Related}}<h2>Related results</h2><ul class="g">{{range .Related}}<li><a href="{{.URL}}">{{.Label}}</a>{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Ask}}<h2>Ask this from your agent</h2><p>The same question over plain HTTP, no key needed (or call <code>ondorio_preflight</code> over <a href="/connect">MCP</a>):</p><pre><code>{{.Ask}}</code></pre>{{end}}
 {{end}}{{end}}
 {{range .Groups}}<h2{{if .Anchor}} id="{{.Anchor}}"{{end}}>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>{{if .Desc}}<p class="m">{{.Desc}}</p>{{end}}
 <ul class="g">{{range .Links}}<li>{{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
@@ -244,7 +257,38 @@ func (s *Server) hCell(vi variantInfo) http.HandlerFunc {
 			title += " (normal mode)"
 		}
 		hasData := true
-		p := &page{
+		asOf := ""
+		for _, mr := range models {
+			if mr.AsOf > asOf {
+				asOf = mr.AsOf
+			}
+		}
+		ask := "curl \"" + s.cfg.Origin + "/v1/preflight?variant=" + vi.variant + "&task_type=" + task
+		if sub != "" {
+			ask += "&subtype=" + sub
+		}
+		ask += "\""
+		var related []link
+		pt, ps := s.publishedCells()
+		for _, c := range ps {
+			if c.Variant == vi.variant && c.Task == task && c.Subtype != sub {
+				related = append(related, link{Label: humanize(c.Subtype), URL: vi.base + "/" + task + "/" + c.Subtype})
+			}
+		}
+		if sub != "" {
+			related = append(related, link{Label: "All " + task + " results", URL: vi.base + "/" + task})
+		}
+		for _, c := range append(pt, ps...) { // the same kind of work in the other mode, where it has results
+			if c.Variant != vi.variant && c.Task == task && c.Subtype == sub {
+				o := infoFor(c.Variant)
+				u := o.base + "/" + task
+				if sub != "" {
+					u += "/" + sub
+				}
+				related = append(related, link{Label: modeLabel(c.Variant), Desc: "same kind of work", URL: u})
+			}
+		}
+		p := &page{Related: related, Ask: ask, AsOf: asOf,
 			Title: title + " | Ondorio", Desc: fmt.Sprintf("%s Based on %v reported receipts.", intro, smp["receipts"]),
 			Canon: s.cfg.Origin + path, JSON: path + ".json", H1: title, Intro: intro, Variant: vi.variant, Period: "90 days", Kind: kind,
 			Index: hasData, HasData: hasData, ShowTable: true, Receipts: smp["receipts"], MinN: s.cfg.MinN, Crumbs: crumbs, Groups: groups,
