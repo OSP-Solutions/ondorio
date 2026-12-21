@@ -10,7 +10,7 @@ import (
 // what is published. Reads the same tables as the public aggregates but includes everything, below the
 // publication threshold and quarantined, because it is only reachable with the admin token.
 
-var productRanges = map[string]int64{"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "all": 0}
+var productRanges = map[string]int64{"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "all": 0}
 
 // qrows runs a query and returns each row as a column->value map (numbers stay numbers, NULL becomes nil).
 func (s *Server) qrows(q string, args ...any) []map[string]any {
@@ -96,6 +96,7 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 			"devices":               one("SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE "+pw, pa...),
 			"receipts":              one("SELECT COUNT(*) FROM receipt r WHERE "+pw, pa...),
 			"receipts_with_outcome": one("SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE "+pw, pa...),
+			"new_devices":           one("SELECT COUNT(*) FROM device WHERE created >= ? AND created < ?", prevSince, since),
 		}
 	}
 	rep["by_variant"] = s.qrows("SELECT r.variant AS variant, COUNT(*) AS receipts, COUNT(DISTINCT r.device_id) AS devices FROM receipt r WHERE "+ok1+" GROUP BY r.variant ORDER BY receipts DESC", args...)
@@ -124,6 +125,13 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 		FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE `+ok1+` GROUP BY 1,2`, args...)
 	rep["quarantine"] = s.qrows("SELECT r.qreason AS reason, COUNT(*) AS receipts, COUNT(DISTINCT r.device_id) AS devices FROM receipt r WHERE "+where+" AND r.status <> 'ok' GROUP BY 1 ORDER BY receipts DESC", args...)
 	rep["daily"] = s.qrows("SELECT date(r.ts,'unixepoch') AS day, r.variant AS variant, COUNT(*) AS receipts FROM receipt r WHERE "+ok1+" GROUP BY 1,2 ORDER BY 1", args...)
+	size, bname := bucketFor(secs)
+	rep["bucket"] = map[string]any{"seconds": size, "name": bname}
+	rep["timeline"] = s.timeline(ok1, args, size)
+	rep["growth"] = s.growth(since, size)
+	rep["backlog"] = s.backlog()
+	rep["feedback"] = s.feedback(since)
+	rep["published"] = s.published()
 	rep["top_devices"] = s.qrows("SELECT substr(r.device_id,1,11) AS device, COUNT(*) AS receipts, COUNT(DISTINCT r.model) AS models, SUM(r.status<>'ok') AS quarantined, MAX(r.ts) AS last_ts FROM receipt r WHERE "+where+" GROUP BY r.device_id ORDER BY receipts DESC LIMIT 15", args...)
 	rep["data_quality"] = s.qrows(`SELECT r.variant AS variant, COUNT(*) AS receipts,
 		SUM(r.tok_src <> '') AS with_tokens, SUM(r.tok_src = 'measured') AS tokens_measured,
@@ -134,6 +142,8 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 		"published": "A class is published on the public site when at least min_n independent contributors reported on one model. 'devices' here is a close proxy.",
 		"scope":     "Everything above includes data below the publication threshold. Quarantined receipts are listed separately and excluded from all other tables.",
 		"dates":     "The range filters by when the work happened (receipt time), not when it was uploaded. Imported history keeps its original dates, so it only shows under wider ranges (90d or all); the Imported tile counts it regardless of range.",
+		"growth":    "Growth counts live receipts only (imported history is not engagement). Active devices are devices that sent a live receipt in the last 1, 7 or 30 days, whatever the range. Activation is the share of devices registered in the range that sent a first receipt.",
+		"backlog":   "Backlog is live receipts that have no outcome yet. The client settles code receipts after a day (CI), a week (survival) and two weeks (rewrites), so a young backlog is normal; an old one is not.",
 		"success":   "Self success is the share of receipts reporting success among those with a known outcome. Receipts with outcome unknown (imported history without git evidence) are left out of it.",
 	}
 	return rep

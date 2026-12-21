@@ -234,6 +234,7 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if e != nil {
 			return nil, e
 		}
+		s.rec.noteAnswer(v)
 		x := hints.extra()
 		x["receipt_template"] = receiptTemplate(pq)
 		if len(ign) > 0 {

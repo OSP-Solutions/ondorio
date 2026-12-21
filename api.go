@@ -1088,6 +1088,7 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 	extra := hints.extra()
 	extra["receipt_template"] = receiptTemplate(pq)
 	v = withExtra(v, extra)
+	s.rec.noteAnswer(v)
 	s.notePreflight(bearer(r))
 	cacheable(w)
 	s.writeSigned(w, r, 200, v)

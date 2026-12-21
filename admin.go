@@ -509,6 +509,7 @@ func (s *Server) buildReport(q url.Values) (map[string]any, error) {
 		"totals":  totalOut, "series": series, "statuses": statusRows,
 		"by_route": group("grp", 30), "by_agent": group("agent", 25), "by_method": group("method", 10),
 		"mcp":         s.mcpSummary(w, q),
+		"answers":     s.answerQuality(w),
 		"top_paths":   s.topPaths(w, q, false),
 		"error_paths": s.topPaths(w, q, true),
 		"top_clients": s.topClients(clientWhere, clientArgs),
@@ -590,6 +591,9 @@ func (s *Server) mcpSummary(w window, q url.Values) []map[string]any {
 			continue
 		}
 		rest := strings.TrimPrefix(path, "mcp:")
+		if strings.HasPrefix(rest, "answer:") { // preflight answer quality has its own table
+			continue
+		}
 		if strings.HasPrefix(rest, "reject:") {
 			if p := strings.SplitN(strings.TrimPrefix(rest, "reject:"), ":", 2); len(p) == 2 {
 				reasons = append(reasons, reason{p[0], p[1], n})
