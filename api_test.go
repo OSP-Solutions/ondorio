@@ -33,6 +33,7 @@ func testSite() fs.FS {
 		"start.html":       {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>start</h1>")},
 		"me.html":          {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>me</h1>")},
 		"try.html":         {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>try</h1>")},
+		"llms.txt":         {Data: []byte("# Ondorio\n")},
 		"llms-full.txt":    {Data: []byte("x")}, ".well-known/mcp.json": {Data: []byte("{}")}}
 }
 
@@ -268,5 +269,36 @@ func TestMCPToolSchemasTypeEveryParameter(t *testing.T) {
 		raw, _ := json.Marshal(tl["inputSchema"])
 		json.Unmarshal(raw, &schema)
 		walk(tl["name"].(string), schema)
+	}
+}
+
+func TestMarkdownNegotiationAndLinks(t *testing.T) {
+	ts, _ := testServer(t, 1)
+	defer ts.Close()
+	for _, method := range []string{"GET", "HEAD"} {
+		req, _ := http.NewRequest(method, ts.URL+"/", nil)
+		req.Header.Set("Accept", "text/markdown")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/markdown") {
+			t.Errorf("%s markdown Content-Type = %q", method, ct)
+		}
+		if !strings.Contains(strings.Join(resp.Header.Values("Vary"), ","), "Accept") {
+			t.Errorf("%s missing Vary: Accept", method)
+		}
+		if l := resp.Header.Get("Link"); !strings.Contains(l, `rel="mcp"`) || !strings.Contains(l, `type="text/markdown"`) {
+			t.Errorf("%s Link = %q", method, l)
+		}
+	}
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("default Content-Type = %q", ct)
 	}
 }

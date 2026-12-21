@@ -77,6 +77,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 <meta property="og:description" content="{{.Desc}}"><meta property="og:url" content="{{.Canon}}"><meta name="twitter:card" content="summary">
 {{if .JSON}}<link rel="alternate" type="application/json" href="{{.JSON}}">{{end}}
 <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
+<link rel="mcp" href="https://ondorio.com/mcp">
 <script type="application/ld+json">{{.LD}}</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css">
 </head><body>
@@ -388,7 +389,42 @@ func (s *Server) hPage(site fs.FS, file string) http.HandlerFunc {
 	}
 }
 
-func (s *Server) hIndex(site fs.FS) http.HandlerFunc { return s.hPage(site, "index.html") }
+// wantsMarkdown reports whether the Accept header asks for text/markdown ahead of text/html.
+func wantsMarkdown(accept string) bool {
+	md := strings.Index(accept, "text/markdown")
+	if md < 0 {
+		return false
+	}
+	html := strings.Index(accept, "text/html")
+	return html < 0 || md < html
+}
+
+// hMarkdown serves the llms.txt summary as the markdown twin of the home page.
+func hMarkdown(site fs.FS) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := fs.ReadFile(site, "llms.txt")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.Header().Add("Vary", "Accept")
+		w.Write(b)
+	}
+}
+
+func (s *Server) hIndex(site fs.FS) http.HandlerFunc {
+	html, md := s.hPage(site, "index.html"), hMarkdown(site)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if wantsMarkdown(r.Header.Get("Accept")) {
+			md(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Accept")
+		html(w, r)
+	}
+}
 
 func (s *Server) routes(site fs.FS) http.Handler {
 	mux := http.NewServeMux()
@@ -448,6 +484,7 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	}
 	s.adminRoutes(mux)
 	mux.HandleFunc("GET /{$}", s.hIndex(site))
+	mux.HandleFunc("GET /index.md", hMarkdown(site))
 	mux.HandleFunc("GET /code-mode", s.limit(s.pages, s.hPage(site, "code-mode.html")))
 	mux.HandleFunc("GET /normal-mode", s.limit(s.pages, s.hPage(site, "normal-mode.html")))
 	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect", "me"} {
@@ -489,6 +526,11 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Strict-Transport-Security", "max-age=31536000") // no includeSubDomains: the host is shared with other sites
 		h.Set("Content-Security-Policy", s.csp())
+		link := `<https://ondorio.com/mcp>; rel="mcp"`
+		if r.URL.Path == "/" {
+			link += `, </index.md>; rel="alternate"; type="text/markdown"`
+		}
+		h.Set("Link", link)
 		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp" {
 			h.Set("Access-Control-Allow-Origin", "*")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id")

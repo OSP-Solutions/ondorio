@@ -179,7 +179,8 @@ def shell(path, title, desc, body, ld, crumb=None, og_type="website", extra_js="
 <meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}">
 <meta property="og:url" content="{url}"><meta property="og:image" content="{og_img}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{e(title)}"><meta name="twitter:description" content="{e(desc)}"><meta name="twitter:image" content="{og_img}">
-<link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable summary">{'<link rel="alternate" type="text/markdown" href="/index.md">' if path == "/" else ""}
+<link rel="mcp" href="https://ondorio.com/mcp">
 <link rel="service-desc" type="application/json" href="/openapi.json">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon.png" type="image/png" sizes="512x512">
