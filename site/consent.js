@@ -16,21 +16,24 @@
     document.head.appendChild(t);
   }
   function banner() {
-    var d = document.createElement("div");
-    d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Analytics consent");
-    d.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;max-width:560px;margin:0 auto;background:#12161b;color:#e8edf2;border:1px solid #2b3540;border-radius:12px;padding:14px 16px;font:14px/1.5 system-ui,sans-serif;z-index:9999;box-shadow:0 8px 30px rgba(0,0,0,.4)";
-    var p = document.createElement("p"); p.style.margin = "0 0 10px";
+    var back = document.activeElement, d = document.createElement("div");
+    d.className = "consent"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Analytics consent"); d.setAttribute("aria-describedby", "consent-t");
+    var p = document.createElement("p"); p.id = "consent-t";
     p.textContent = "May we use Google Analytics to count visits? It sets cookies and is off unless you accept. ";
-    var a = document.createElement("a"); a.href = "/privacy"; a.textContent = "Privacy"; a.style.color = "#45e0a0"; p.appendChild(a);
+    var a = document.createElement("a"); a.href = "/privacy"; a.textContent = "Privacy"; p.appendChild(a);
+    function close() { document.removeEventListener("keydown", esc); d.remove(); if (back && back.focus && document.contains(back)) back.focus(); }
+    function esc(e) { if (e.key === "Escape") close(); } // Escape hides it for now without recording a choice
     function btn(label, primary, fn) {
-      var b = document.createElement("button"); b.type = "button"; b.textContent = label;
-      b.style.cssText = "cursor:pointer;font:600 14px system-ui,sans-serif;padding:8px 14px;border-radius:8px;margin-right:8px;border:1px solid #45e0a0;" + (primary ? "background:#45e0a0;color:#04130d" : "background:transparent;color:#e8edf2");
-      b.onclick = function () { fn(); d.remove(); }; return b;
+      var b = document.createElement("button"); b.type = "button"; b.textContent = label; if (primary) b.className = "p";
+      b.onclick = function () { fn(); close(); }; return b;
     }
-    d.appendChild(p);
-    d.appendChild(btn("Accept", true, function () { set("granted"); load(); }));
-    d.appendChild(btn("Decline", false, function () { set("denied"); }));
+    var row = document.createElement("div"); row.className = "row";
+    var yes = btn("Accept", true, function () { set("granted"); load(); }), no = btn("Decline", false, function () { set("denied"); });
+    row.appendChild(yes); row.appendChild(no); d.appendChild(p); d.appendChild(row);
+    document.addEventListener("keydown", esc);
     document.body.appendChild(d);
+    // do not steal focus from someone already typing or navigating; only take it when nothing is focused
+    if (!back || back === document.body) yes.focus({ preventScroll: true });
   }
   document.addEventListener("click", function (e) { // any link/button with data-consent-reset reopens the choice
     var t = e.target; if (t && t.closest && t.closest("[data-consent-reset]")) { e.preventDefault(); try { localStorage.removeItem(K); } catch (x) {} location.reload(); }
