@@ -1,5 +1,5 @@
 {
-  "serverInfo": {"name": "ondorio", "title": "Ondorio", "version": "0.5.7"},
+  "serverInfo": {"name": "ondorio", "title": "Ondorio", "version": "0.5.8"},
   "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), report what happened (outcome).",
   "websiteUrl": "https://ondorio.com",
   "documentationUrl": "https://ondorio.com/agents",
