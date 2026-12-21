@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -23,6 +24,9 @@ type meReceipt struct {
 	Why      string `json:"why"`
 	// NeedsOutcome is true for a live receipt that carries no weight only because no outcome has been reported (the page offers a one-click report).
 	NeedsOutcome bool `json:"needs_outcome"`
+	// Pending is a live receipt still waiting for anyone to report how it turned out; ReportSignals names what can be reported (ondorio_outcome).
+	Pending       bool     `json:"pending"`
+	ReportSignals []string `json:"report_signals,omitempty"`
 }
 
 // receiptWhy says whether a receipt carries weight in the results and, if not, what is missing. The order follows evaluate().
@@ -48,7 +52,22 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
+	limit := 20
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 {
+		limit = min(v, 100)
+	}
+	v, e := s.meView(dev, limit, r.URL.Query().Get("pending") == "1")
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, v)
+}
+
+// meView is what a device may see about its own data. pendingOnly lists just the live receipts still waiting for an outcome, so an agent
+// that kept no receipt_ids can find them and report. Shared by GET /v1/me and the ondorio_me tool.
+func (s *Server) meView(dev string, limit int, pendingOnly bool) (map[string]any, *apiErr) {
 	st := s.st.deviceStats()[dev]
 	weight, _ := repWeight(st, true, time.Now().Unix())
 	var total, live, imported, quarantined, withOutcome int
@@ -59,12 +78,11 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 		COALESCE((SELECT MAX(source='client') FROM outcome o WHERE o.receipt_id=r.id),0), (SELECT COUNT(*) FROM outcome o WHERE o.receipt_id=r.id)
 		FROM receipt r WHERE r.device_id=? ORDER BY COALESCE(NULLIF(r.rcv,0),r.ts) DESC`, dev)
 	if err != nil {
-		writeErr(w, &apiErr{Code: 500, Msg: "lookup failed"})
-		return
+		return nil, &apiErr{Code: 500, Msg: "lookup failed"}
 	}
 	defer rs.Close()
 	recent := []meReceipt{}
-	counted, counting, waiting, reduced := 0, 0, 0, 0
+	counted, counting, waiting, reduced, pending := 0, 0, 0, 0, 0
 	for rs.Next() {
 		var m meReceipt
 		var ts int64
@@ -76,6 +94,11 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 		m.When, m.Imported, m.Outcome = time.Unix(ts, 0).UTC().Format("2006-01-02"), imp == 1, n > 0
 		m.Counts, m.Why = receiptWhy(status, qr, m.Self, derived, m.Imported, cl == 1, n > 0, weight)
 		m.NeedsOutcome = status == "ok" && !m.Counts && !m.Imported && m.Self == "unknown" && n == 0
+		m.Pending = status == "ok" && !m.Imported && n == 0
+		if m.Pending {
+			pending++
+			m.ReportSignals = outcomeSignals(m.Variant)
+		}
 		switch {
 		case m.Counts:
 			counting++
@@ -85,23 +108,31 @@ func (s *Server) hMe(w http.ResponseWriter, r *http.Request) {
 		case status == "ok":
 			waiting++
 		}
-		if len(recent) < 20 { // the list shows the latest 20; the summary counts all of them
+		if len(recent) < limit && (!pendingOnly || m.Pending) { // the list shows the latest receipts; the summary counts all of them
 			if m.Counts {
 				counted++
 			}
 			recent = append(recent, m)
 		}
 	}
-	writeJSON(w, 200, envelope("ondorio.me", map[string]any{
+	return envelope("ondorio.me", map[string]any{
 		"device_id":         dev,
 		"registered":        time.Unix(st.Created, 0).UTC().Format("2006-01-02"),
 		"weight":            r3(weight),
 		"receipts":          map[string]any{"total": total, "live": live, "imported": imported, "set_aside": quarantined, "with_outcome": withOutcome},
-		"summary":           map[string]any{"counting": counting, "waiting": waiting, "set_aside": quarantined, "reduced_weight": reduced, "full_weight_in_days": fullWeightDays(weight)},
+		"summary":           map[string]any{"counting": counting, "waiting": waiting, "set_aside": quarantined, "reduced_weight": reduced, "full_weight_in_days": fullWeightDays(weight), "pending_outcome": pending},
 		"recent":            recent,
 		"recent_that_count": counted,
 		"note":              "A result is published when " + fmt.Sprint(s.cfg.MinN) + " independent contributors report on one model. Your receipts count toward that once they carry weight; this view shows only your own data.",
-	}))
+	}), nil
+}
+
+// outcomeSignals lists the outcome fields that apply to a variant.
+func outcomeSignals(variant string) []string {
+	if variant == variantGeneral {
+		return []string{"accepted", "edited", "reused"}
+	}
+	return []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten"}
 }
 
 // cellProgress is a task type that has receipts but is still short of the contributor minimum.

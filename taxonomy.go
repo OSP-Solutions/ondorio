@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // Fixed vocabularies. Anything agents receive back comes from these tables,
@@ -61,4 +62,23 @@ func sortedKeys(m map[string]string) []string {
 	}
 	sort.Strings(k)
 	return k
+}
+
+// stackAliases folds common spellings of one language or framework into a single canonical token, so "ts" and "typescript" are
+// one stack. Without it a minimum of three independent contributors per result is reached later than it should be.
+var stackAliases = map[string]string{
+	"ts": "typescript", "tsx": "typescript", "js": "javascript", "jsx": "javascript", "node": "nodejs", "node.js": "nodejs",
+	"py": "python", "python3": "python", "golang": "go", "rs": "rust", "rb": "ruby", "kt": "kotlin", "cs": "csharp", "c#": "csharp",
+	"cpp": "c++", "next": "nextjs", "next.js": "nextjs", "nuxt": "nuxtjs", "nuxt.js": "nuxtjs", "react.js": "react", "reactjs": "react",
+	"vue.js": "vue", "vuejs": "vue", "angularjs": "angular", "postgresql": "postgres", "pg": "postgres", "k8s": "kubernetes",
+	"tf": "terraform", "mongo": "mongodb", "express.js": "express", "expressjs": "express", "svelte-kit": "sveltekit",
+}
+
+// normStack lowercases a stack token and maps it to its canonical spelling.
+func normStack(t string) string {
+	t = strings.ToLower(strings.TrimSpace(t))
+	if c, ok := stackAliases[t]; ok {
+		return c
+	}
+	return t
 }

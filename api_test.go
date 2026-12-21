@@ -34,7 +34,7 @@ func testSite() fs.FS {
 		"me.html":          {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>me</h1>")},
 		"try.html":         {Data: []byte("<!doctype html><head><!--VERIFY--></head><h1>try</h1>")},
 		"llms.txt":         {Data: []byte("# Ondorio\n")},
-		"llms-full.txt":    {Data: []byte("x")}, ".well-known/mcp.json": {Data: []byte("{}")}}
+		"llms-full.txt":    {Data: []byte("x")}, ".well-known/mcp.json": {Data: []byte("{}")}, ".well-known/mcp/server-card.json": {Data: []byte("{}")}}
 }
 
 func call(t *testing.T, method, url, key, body string) (int, map[string]any) {
@@ -161,7 +161,7 @@ func TestMCP(t *testing.T) {
 	ts, _ := testServer(t, 1)
 	defer ts.Close()
 	code, m := call(t, "POST", ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	if code != 200 || len(m["result"].(map[string]any)["tools"].([]any)) != 6 {
+	if code != 200 || len(m["result"].(map[string]any)["tools"].([]any)) != 7 {
 		t.Fatalf("tools/list %d %v", code, m)
 	}
 	_, m = call(t, "POST", ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ondorio_register","arguments":{}}}`)
@@ -181,7 +181,7 @@ func TestPagesAndStatic(t *testing.T) {
 	ts, _ := testServer(t, 1)
 	defer ts.Close()
 	for path, want := range map[string]int{"/": 200, "/healthz": 200, "/taxonomy": 200, "/docs": 200, "/agents": 200, "/trust": 200, "/start": 200, "/try": 200, "/code/refactor": 404,
-		"/.well-known/mcp.json": 200, "/llms-full.txt": 200, "/sitemap.xml": 200, "/v1/taxonomy": 200, "/v1/stats": 200} {
+		"/.well-known/mcp.json": 200, "/.well-known/mcp/server-card.json": 200, "/llms-full.txt": 200, "/sitemap.xml": 200, "/v1/taxonomy": 200, "/v1/stats": 200} {
 		resp, err := http.Get(ts.URL + path)
 		if err != nil {
 			t.Fatal(err)

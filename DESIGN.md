@@ -194,7 +194,7 @@ Threat: poisoned contributions steering many agents (prompt injection via shared
 | Reputation + convergence | A tag/approach is surfaced only if ≥ N **independent** repos (distinct `repo_hash`, distinct devices, distinct IP/ASN diversity) reach it. New devices have low weight. |
 | Verified > self-reported | Outcome weight: verified 1.0, self 0.1. Credits follow weights. |
 | Rate limits & PoW | Per-device and per-IP limits; light proof-of-work on anonymous receipt creation if abused. |
-| Privacy | Task cards only; HMAC'd repo id; no file paths, no repo URLs; delete-my-data by device key; opt-in tiers. |
+| Privacy | Task cards only; HMAC'd repo id; no file paths, no repo URLs; delete-my-data by device key (`POST /v1/devices/revoke` with `delete_data` and `confirm`; keys rotate with `POST /v1/devices/rotate`); opt-in tiers. |
 | Signed responses | Preflight responses signed (Ed25519) so the client can verify they came from us, not a MITM. |
 | Marketing angle | Publish the threat model; "data, never instructions" is a feature. |
 

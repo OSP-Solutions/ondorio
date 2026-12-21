@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS outcome(
   source TEXT NOT NULL, committed INTEGER, ci_passed INTEGER, pr_merged INTEGER,
   survived_7d INTEGER, rewritten REAL);
 CREATE INDEX IF NOT EXISTS outcome_rec ON outcome(receipt_id);
+CREATE TABLE IF NOT EXISTS receipt_latest(
+  receipt_id TEXT PRIMARY KEY, committed INTEGER, ci_passed INTEGER, pr_merged INTEGER, survived_7d INTEGER, rewritten REAL,
+  accepted INTEGER, edited REAL, reused INTEGER, client INTEGER NOT NULL DEFAULT 0, human INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS feedback_link(
+  token_hash TEXT PRIMARY KEY, receipt_id TEXT NOT NULL, exp INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS feedback_rec ON feedback_link(receipt_id);
 `
 
 func openStore(path string) (*Store, error) {
@@ -84,7 +90,44 @@ func migrate(db *sql.DB) error {
 	if _, err := db.Exec(`UPDATE receipt SET variant='normal' WHERE variant='general'`); err != nil {
 		return err
 	}
-	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS receipt_cls ON receipt(variant, task_type, subtype, ts)`)
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS receipt_cls ON receipt(variant, task_type, subtype, ts)`); err != nil {
+		return err
+	}
+	if err := foldStackAliases(db); err != nil {
+		return err
+	}
+	return backfillLatest(db)
+}
+
+// foldStackAliases rewrites stack tokens stored before normalization existed ("ts" -> "typescript"), so old receipts join the right stack.
+func foldStackAliases(db *sql.DB) error {
+	for alias, canon := range stackAliases {
+		if _, err := db.Exec(`INSERT OR IGNORE INTO receipt_stack(receipt_id, token) SELECT receipt_id, ? FROM receipt_stack WHERE token=?`, canon, alias); err != nil {
+			return err
+		}
+		if _, err := db.Exec(`DELETE FROM receipt_stack WHERE token=?`, alias); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillLatest fills receipt_latest from the outcome history the first time it is seen empty (databases from before the table existed).
+func backfillLatest(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM receipt_latest`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	cols := []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten", "accepted", "edited", "reused"}
+	var sel []string
+	for _, c := range cols {
+		sel = append(sel, latest(c))
+	}
+	_, err := db.Exec(`INSERT OR IGNORE INTO receipt_latest(receipt_id,` + strings.Join(cols, ",") + `,client,human)
+		SELECT r.id,` + strings.Join(sel, ",") + `,
+		COALESCE((SELECT MAX(source='client') FROM outcome o WHERE o.receipt_id=r.id),0),
+		COALESCE((SELECT MAX(source='human') FROM outcome o WHERE o.receipt_id=r.id),0)
+		FROM receipt r WHERE EXISTS(SELECT 1 FROM outcome o WHERE o.receipt_id=r.id)`)
 	return err
 }
 
@@ -149,10 +192,36 @@ func (s *Store) receiptOwner(id string) (string, bool) {
 }
 
 func (s *Store) insertOutcome(receiptID string, ts int64, o *OutcomeReq) error {
-	_, err := s.db.Exec(`INSERT INTO outcome(receipt_id,ts,source,committed,ci_passed,pr_merged,survived_7d,rewritten,accepted,edited,reused)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO outcome(receipt_id,ts,source,committed,ci_passed,pr_merged,survived_7d,rewritten,accepted,edited,reused)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, receiptID, ts, o.Source, nb(o.Committed), nb(o.CIPassed), nb(o.PRMerged), nb(o.Survived7d), o.Rewritten,
-		nb(o.Accepted), o.Edited, nb(o.Reused))
-	return err
+		nb(o.Accepted), o.Edited, nb(o.Reused)); err != nil {
+		return err
+	}
+	// receipt_latest keeps the newest non-null value of each signal per receipt, so aggregates join one row instead of running a subquery per signal.
+	client, human := 0, 0
+	switch o.Source {
+	case "client":
+		client = 1
+	case "human":
+		human = 1
+	}
+	if _, err := tx.Exec(`INSERT INTO receipt_latest(receipt_id,committed,ci_passed,pr_merged,survived_7d,rewritten,accepted,edited,reused,client,human)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(receipt_id) DO UPDATE SET
+		 committed=COALESCE(excluded.committed, receipt_latest.committed), ci_passed=COALESCE(excluded.ci_passed, receipt_latest.ci_passed),
+		 pr_merged=COALESCE(excluded.pr_merged, receipt_latest.pr_merged), survived_7d=COALESCE(excluded.survived_7d, receipt_latest.survived_7d),
+		 rewritten=COALESCE(excluded.rewritten, receipt_latest.rewritten), accepted=COALESCE(excluded.accepted, receipt_latest.accepted),
+		 edited=COALESCE(excluded.edited, receipt_latest.edited), reused=COALESCE(excluded.reused, receipt_latest.reused),
+		 client=MAX(receipt_latest.client, excluded.client), human=MAX(receipt_latest.human, excluded.human)`,
+		receiptID, nb(o.Committed), nb(o.CIPassed), nb(o.PRMerged), nb(o.Survived7d), o.Rewritten, nb(o.Accepted), o.Edited, nb(o.Reused), client, human); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func nb(b *bool) any {
@@ -165,7 +234,7 @@ func nb(b *bool) any {
 	return 0
 }
 
-// recRow is one receipt with its latest outcome signals.
+// recRow is one receipt with its latest outcome signals and the attributes a query can filter on.
 type recRow struct {
 	dev                     string
 	model, indep, self      string
@@ -176,19 +245,48 @@ type recRow struct {
 	accepted, reused        *bool
 	rewritten, edited       *float64
 	client                  bool
+	human                   bool   // a person (not software or the agent) gave the signal, via a feedback link
 	derived                 string // where the approach came from (own|ondorio|docs|other|"")
 	ts                      int64  // when the attempt was recorded
-}
-
-func latest(col string) string {
-	return `(SELECT ` + col + ` FROM outcome o WHERE o.receipt_id=r.id AND o.` + col + ` IS NOT NULL ORDER BY o.id DESC LIMIT 1)`
+	// attributes, so one broad load can be narrowed in memory (see matchRow)
+	subtype, size, files, loc           string
+	spec, autonomy, grounding, audience string
+	stack                               []string
 }
 
 type filter struct {
 	variant, task, subtype, size, files, loc string
-	stack                                    []string
+	stack                                    []string // a row must carry all of these tokens
 	since                                    int64
 	Ctx
+}
+
+func uniq(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range in {
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// matchRow applies the non-SQL part of a filter to a loaded row: preflight loads a task once and narrows it per level in memory.
+func matchRow(f filter, r *recRow) bool {
+	for _, c := range [][2]string{{f.subtype, r.subtype}, {f.size, r.size}, {f.files, r.files}, {f.loc, r.loc},
+		{f.Spec, r.spec}, {f.Autonomy, r.autonomy}, {f.Grounding, r.grounding}, {f.Audience, r.audience}} {
+		if c[0] != "" && c[0] != c[1] {
+			return false
+		}
+	}
+	for _, t := range uniq(f.stack) {
+		if !in(r.stack, t) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) rows(f filter) ([]recRow, error) {
@@ -201,22 +299,24 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 			args = append(args, v)
 		}
 	}
-	if len(f.stack) > 0 {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(f.stack)), ",")
-		where = append(where, "EXISTS(SELECT 1 FROM receipt_stack s WHERE s.receipt_id=r.id AND s.token IN ("+ph+"))")
-		for _, t := range f.stack {
+	if st := uniq(f.stack); len(st) > 0 { // all of the tokens, not any: ["typescript","nextjs"] must not match plain TypeScript work
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(st)), ",")
+		where = append(where, "(SELECT COUNT(DISTINCT s.token) FROM receipt_stack s WHERE s.receipt_id=r.id AND s.token IN ("+ph+"))=?")
+		for _, t := range st {
 			args = append(args, t)
 		}
+		args = append(args, len(st))
 	}
 	if f.since > 0 {
 		where = append(where, "r.ts>=?")
 		args = append(args, f.since)
 	}
 	q := `SELECT r.device_id, r.model, COALESCE(NULLIF(r.repo_hash,''), r.device_id), r.self_outcome, r.cost_usd, r.duration_s,
-		r.approach, r.ftags, ` + latest("committed") + `, ` + latest("ci_passed") + `, ` + latest("pr_merged") + `, ` +
-		latest("survived_7d") + `, ` + latest("rewritten") + `, ` + latest("accepted") + `, ` + latest("edited") + `, ` + latest("reused") + `,
-		COALESCE((SELECT MAX(source='client') FROM outcome o WHERE o.receipt_id=r.id),0), r.ts, r.derived
-		FROM receipt r WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.ts DESC LIMIT 200000`
+		r.approach, r.ftags, l.committed, l.ci_passed, l.pr_merged, l.survived_7d, l.rewritten, l.accepted, l.edited, l.reused,
+		COALESCE(l.client,0), COALESCE(l.human,0), r.ts, r.derived,
+		r.subtype, r.size, r.files_b, r.loc_b, r.spec, r.autonomy, r.grounding, r.audience,
+		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),'')
+		FROM receipt r LEFT JOIN receipt_latest l ON l.receipt_id=r.id WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.ts DESC LIMIT 200000`
 	rs, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -225,15 +325,19 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 	var out []recRow
 	for rs.Next() {
 		var r recRow
-		var ap, ft string
+		var ap, ft, stk string
 		var c, ci, pr, sv, acc, reu sql.NullInt64
 		var rw, ed sql.NullFloat64
-		var cl int
-		if err := rs.Scan(&r.dev, &r.model, &r.indep, &r.self, &r.cost, &r.dur, &ap, &ft, &c, &ci, &pr, &sv, &rw, &acc, &ed, &reu, &cl, &r.ts, &r.derived); err != nil {
+		var cl, hu int
+		if err := rs.Scan(&r.dev, &r.model, &r.indep, &r.self, &r.cost, &r.dur, &ap, &ft, &c, &ci, &pr, &sv, &rw, &acc, &ed, &reu, &cl, &hu, &r.ts, &r.derived,
+			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(ap), &r.approach)
 		json.Unmarshal([]byte(ft), &r.ftags)
+		if stk != "" {
+			r.stack = strings.Split(stk, ",")
+		}
 		r.committed, r.ci, r.pr, r.surv = nbool(c), nbool(ci), nbool(pr), nbool(sv)
 		r.accepted, r.reused = nbool(acc), nbool(reu)
 		if rw.Valid {
@@ -242,7 +346,7 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		if ed.Valid {
 			r.edited = &ed.Float64
 		}
-		r.client = cl == 1
+		r.client, r.human = cl == 1, hu == 1
 		out = append(out, r)
 	}
 	return out, rs.Err()
@@ -274,7 +378,7 @@ type combo struct{ Task, Stack string }
 
 // combos lists task/stack pairs with at least minN receipts, for sitemap pages.
 func (s *Store) combos(minN int) []combo {
-	rs, err := s.db.Query(`SELECT r.task_type, s.token FROM receipt r JOIN receipt_stack s ON s.receipt_id=r.id
+	rs, err := s.db.Query(`SELECT r.task_type, s.token FROM receipt r JOIN receipt_stack s ON s.receipt_id=r.id WHERE r.status='ok'
 		GROUP BY r.task_type, s.token HAVING MIN(COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id)), COUNT(DISTINCT r.device_id))>=? LIMIT 2000`, minN)
 	if err != nil {
 		return nil
@@ -379,4 +483,66 @@ func (s *Store) quarantineCount() int {
 	var n int
 	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE status='quarantined'`).Scan(&n)
 	return n
+}
+
+// ---------- device lifecycle ----------
+
+// rotateDevice replaces a device's key hash; the old key stops working at once and the device keeps its receipts.
+func (s *Store) rotateDevice(id, newHash string) error {
+	_, err := s.db.Exec(`UPDATE device SET key_hash=? WHERE id=?`, newHash, id)
+	return err
+}
+
+// revokeDevice makes a device's key unusable while keeping its receipts (they still count; they just cannot be extended or amended).
+func (s *Store) revokeDevice(id string) error {
+	_, err := s.db.Exec(`UPDATE device SET key_hash=? WHERE id=?`, "revoked:"+id, id)
+	return err
+}
+
+// forgetDevice deletes a device and everything it contributed. Returns how many receipts were removed.
+func (s *Store) forgetDevice(id string) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	mine := `(SELECT id FROM receipt WHERE device_id=?)`
+	for _, t := range []string{"outcome", "receipt_latest", "receipt_stack", "feedback_link"} {
+		col := "receipt_id"
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE `+col+` IN `+mine, id); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.Exec(`DELETE FROM receipt WHERE device_id=?`, id)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`DELETE FROM device WHERE id=?`, id); err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), tx.Commit()
+}
+
+// ---------- feedback links ----------
+
+func (s *Store) createFeedbackLink(hash, receiptID string, exp int64) error {
+	_, err := s.db.Exec(`INSERT INTO feedback_link(token_hash,receipt_id,exp) VALUES(?,?,?)`, hash, receiptID, exp)
+	return err
+}
+
+func (s *Store) feedbackLink(hash string) (receiptID string, exp int64, uses int, ok bool) {
+	if err := s.db.QueryRow(`SELECT receipt_id, exp, uses FROM feedback_link WHERE token_hash=?`, hash).Scan(&receiptID, &exp, &uses); err != nil {
+		return "", 0, 0, false
+	}
+	return receiptID, exp, uses, true
+}
+
+func (s *Store) useFeedbackLink(hash string) {
+	s.db.Exec(`UPDATE feedback_link SET uses=uses+1 WHERE token_hash=?`, hash)
+}
+
+// latest is the newest non-null value of one outcome column for receipt r (used to backfill receipt_latest from old outcome history).
+func latest(col string) string {
+	return `(SELECT ` + col + ` FROM outcome o WHERE o.receipt_id=r.id AND o.` + col + ` IS NOT NULL ORDER BY o.id DESC LIMIT 1)`
 }

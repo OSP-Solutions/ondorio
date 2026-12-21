@@ -295,6 +295,9 @@ func (r *Recorder) record(s *Server, req *http.Request, sw *statusWriter, start 
 		grp = grp[:48]
 	}
 	path := req.URL.Path
+	if strings.HasPrefix(path, "/f/") { // a feedback link's token is a bearer secret: never keep it in traffic counts
+		path = "/f/{token}"
+	}
 	if len(path) > 200 {
 		path = path[:200]
 	}

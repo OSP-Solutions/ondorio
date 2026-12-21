@@ -5,7 +5,7 @@
   "url": "https://ondorio.com/mcp",
   "transport": "streamable-http",
   "authentication": {"type": "none", "note": "Reading needs no key. Writing needs an anonymous device key from the ondorio_register tool."},
-  "tools": ["ondorio_classify", "ondorio_preflight", "ondorio_receipt", "ondorio_outcome", "ondorio_register", "ondorio_taxonomy"],
+  "tools": ["ondorio_classify", "ondorio_preflight", "ondorio_receipt", "ondorio_outcome", "ondorio_register", "ondorio_me", "ondorio_taxonomy"],
   "documentation": "https://ondorio.com/agents",
   "llms": "https://ondorio.com/llms.txt"
 }

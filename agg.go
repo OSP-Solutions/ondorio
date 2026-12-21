@@ -13,12 +13,19 @@ const (
 	wVerified = 1.0
 	wAgent    = 0.5
 	wSelf     = 0.2
+	// A person's own thumbs-up or edit report (via a feedback link) sits between agent-reported and software-verified.
+	wHuman = 0.75
+	// halfLifeDays is how fast old evidence fades: model versions and harnesses change monthly, so a result this old counts half.
+	halfLifeDays = 45.0
 )
 
 func evaluate(r *recRow) (success bool, weight float64, verified bool) {
 	w := wAgent
-	if r.client {
+	switch {
+	case r.client:
 		w = wVerified
+	case r.human:
+		w = wHuman
 	}
 	switch {
 	case r.accepted != nil || r.reused != nil: // general variant: was the output actually used?
@@ -41,11 +48,13 @@ func evaluate(r *recRow) (success bool, weight float64, verified bool) {
 }
 
 type ModelRow struct {
-	Model        string   `json:"model"`
+	Model        string   `json:"model,omitempty"`
+	Stack        string   `json:"stack,omitempty"` // set instead of model when grouping by stack
 	Success      float64  `json:"success"`
 	CILo         float64  `json:"ci_lo"`
 	CIHi         float64  `json:"ci_hi"`
 	N            int      `json:"n"`
+	EffectiveN   float64  `json:"effective_n"` // evidence weight after trust and recency; the interval is computed from this
 	NVerified    int      `json:"n_verified"`
 	NIndependent int      `json:"n_independent"`
 	CostP50      *float64 `json:"cost_p50_usd"`
@@ -125,59 +134,101 @@ type acc struct {
 	ages             []float64 // days since each attempt was recorded
 }
 
+// aggOpts tunes aggregateWith. GroupBy is "" or "model" (one row per model) or "stack" (one row per stack token).
+type aggOpts struct {
+	GroupBy  string
+	HalfLife float64   // recency half-life in days; 0 turns decay off
+	Now      time.Time // zero means time.Now()
+}
+
 func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (float64, bool)) Agg {
-	models := map[string]*acc{}
+	return aggregateWith(rows, minN, variant, rep, aggOpts{HalfLife: halfLifeDays})
+}
+
+// decay is the weight multiplier for evidence of the given age: 1 today, 0.5 after one half-life. Rows with no timestamp are not decayed.
+func decay(ageDays, halfLife float64) float64 {
+	if halfLife <= 0 || ageDays <= 0 {
+		return 1
+	}
+	return math.Pow(0.5, ageDays/halfLife)
+}
+
+func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string) (float64, bool), o aggOpts) Agg {
+	groups := map[string]*acc{}
 	tagInd := map[bool]map[string]*pairSet{true: {}, false: {}}
 	a := Agg{Receipts: len(rows)}
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	for i := range rows {
 		r := &rows[i]
 		ok, w, ver := evaluate(r)
 		baseW := w // tag eligibility uses the evidence quality, not the contributor's reputation
 		rw, counts := rep(r.dev)
 		w *= rw
-		mname := canonModel(r.model) // spellings of one model id are one model
-		m := models[mname]
-		if m == nil {
-			m = &acc{indep: map[string]bool{}, devs: map[string]bool{}, contrib: map[string]float64{}}
-			models[mname] = m
+		age := 0.0
+		if r.ts > 0 {
+			age = math.Max(0, float64(now.Unix()-r.ts)/86400)
+			w *= decay(age, o.HalfLife)
 		}
-		m.n++
-		if ver {
-			m.nv++
-			a.Verified++
+		var keys []string
+		if o.GroupBy == "stack" {
+			for _, t := range uniq(r.stack) {
+				if t != "unknown" { // "unknown" means the sender gave no stack
+					keys = append(keys, t)
+				}
+			}
+		} else {
+			keys = []string{canonModel(r.model)} // spellings of one model id are one model
 		}
-		if room := contribCap - m.contrib[r.indep]; w > room { // one repo/device cannot dominate a model's tally
-			w = max(room, 0)
-		}
-		m.contrib[r.indep] += w
-		m.wsum += w
-		if ok {
-			m.ssum += w
-		}
-		if r.ts > m.newest {
-			m.newest = r.ts
-		}
-		m.ages = append(m.ages, math.Max(0, float64(time.Now().Unix()-r.ts)/86400))
 		// Following Ondorio's own recommendation is not independent evidence: it still counts as
 		// a data point, but not toward the independent-contributor minimum or tag learning.
 		fresh := r.derived != "ondorio" && baseW > 0
-		if counts && fresh {
-			m.indep[r.indep] = true
-			m.devs[r.dev] = true
+		if ver {
+			a.Verified++
 		}
-		if r.cost > 0 {
-			m.costs = append(m.costs, r.cost)
-		}
-		if r.dur > 0 {
-			m.durs = append(m.durs, float64(r.dur))
-		}
-		if r.edited != nil {
-			m.edits = append(m.edits, *r.edited)
-		}
-		if r.reused != nil {
-			m.reuseN++
-			if *r.reused {
-				m.reuseYes++
+		for _, key := range keys {
+			m := groups[key]
+			if m == nil {
+				m = &acc{indep: map[string]bool{}, devs: map[string]bool{}, contrib: map[string]float64{}}
+				groups[key] = m
+			}
+			m.n++
+			if ver {
+				m.nv++
+			}
+			kw := w
+			if room := contribCap - m.contrib[r.indep]; kw > room { // one repo/device cannot dominate a tally
+				kw = max(room, 0)
+			}
+			m.contrib[r.indep] += kw
+			m.wsum += kw
+			if ok {
+				m.ssum += kw
+			}
+			if r.ts > m.newest {
+				m.newest = r.ts
+			}
+			m.ages = append(m.ages, age)
+			if counts && fresh {
+				m.indep[r.indep] = true
+				m.devs[r.dev] = true
+			}
+			if r.cost > 0 {
+				m.costs = append(m.costs, r.cost)
+			}
+			if r.dur > 0 {
+				m.durs = append(m.durs, float64(r.dur))
+			}
+			if r.edited != nil {
+				m.edits = append(m.edits, *r.edited)
+			}
+			if r.reused != nil {
+				m.reuseN++
+				if *r.reused {
+					m.reuseYes++
+				}
 			}
 		}
 		if baseW >= wAgent && counts && fresh {
@@ -193,7 +244,7 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 			}
 		}
 	}
-	for name, m := range models {
+	for name, m := range groups {
 		if m.contributors() < minN {
 			continue
 		}
@@ -202,7 +253,12 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 		}
 		p := m.ssum / m.wsum
 		lo, hi := wilson(p, m.wsum)
-		row := ModelRow{Model: name, Success: r3(p), CILo: r3(lo), CIHi: r3(hi), N: m.n, NVerified: m.nv, NIndependent: m.contributors()}
+		row := ModelRow{Success: r3(p), CILo: r3(lo), CIHi: r3(hi), N: m.n, EffectiveN: r3(m.wsum), NVerified: m.nv, NIndependent: m.contributors()}
+		if o.GroupBy == "stack" {
+			row.Stack = name
+		} else {
+			row.Model = name
+		}
 		row.AsOf = time.Unix(m.newest, 0).UTC().Format("2006-01-02")
 		row.MedianAgeD = int(median(m.ages))
 		if len(m.costs) > 0 {
@@ -223,19 +279,52 @@ func aggregate(rows []recRow, minN int, variant string, rep func(dev string) (fl
 		}
 		a.Models = append(a.Models, row)
 	}
+	// Rank by the interval's lower bound, not the raw rate: three wins in three tries (lower bound ~0.44) must not outrank 170 wins in 200.
 	sort.Slice(a.Models, func(i, j int) bool {
 		x, y := a.Models[i], a.Models[j]
-		if x.Success != y.Success {
-			return x.Success > y.Success
+		if x.CILo != y.CILo {
+			return x.CILo > y.CILo
 		}
 		if x.N != y.N {
 			return x.N > y.N
 		}
-		return x.Model < y.Model
+		if x.Success != y.Success {
+			return x.Success > y.Success
+		}
+		if x.Model != y.Model {
+			return x.Model < y.Model
+		}
+		return x.Stack < y.Stack
 	})
 	a.Approaches = topTags(tagInd[true], approachFor(variant), minN)
 	a.Pitfalls = topTags(tagInd[false], failuresFor(variant), minN)
 	return a
+}
+
+// pickRecommended names a model only when it is clearly ahead: among the models within budget, the top one's interval must sit entirely
+// above the runner-up's. Otherwise there is no recommendation, and the note says why. It also flags each model against the budget.
+func pickRecommended(models []ModelRow, budget float64) (rec any, note string) {
+	var cand []*ModelRow
+	for i := range models {
+		m := &models[i]
+		if budget > 0 && m.CostP50 != nil {
+			ok := *m.CostP50 <= budget
+			m.WithinBudget = &ok
+			if !ok {
+				continue
+			}
+		}
+		cand = append(cand, m)
+	}
+	switch {
+	case len(cand) == 0:
+		return nil, "no model with enough evidence is within the budget"
+	case len(cand) == 1:
+		return cand[0].Model, ""
+	case cand[0].CILo > cand[1].CIHi:
+		return cand[0].Model, ""
+	}
+	return nil, "no clear winner yet: the confidence intervals of the top models overlap, so more reports are needed before one is recommended"
 }
 
 func topTags(src map[string]*pairSet, desc map[string]string, minN int) []TagRow {

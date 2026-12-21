@@ -29,6 +29,7 @@ j('client/package.json',lambda d:d.__setitem__('version',v))
 j('plugins/ondorio/.claude-plugin/plugin.json',lambda d:d.__setitem__('version',v))
 j('site/openapi.json',lambda d:d['info'].__setitem__('version',v))
 t=open('site/.well-known/mcp.json').read(); open('site/.well-known/mcp.json','w').write(re.sub(r'("version": ")[^"]+',r'\g<1>'+v,t,1))
+t=open('site/.well-known/mcp/server-card.json').read(); open('site/.well-known/mcp/server-card.json','w').write(re.sub(r'("version": ")[^"]+',r'\g<1>'+v,t,1))
 def reg(d):
     d['version']=v
     for p in d.get('packages',[]): p['version']=v

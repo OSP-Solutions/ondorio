@@ -106,6 +106,8 @@ type Card struct {
 	OccurredAt   string   `json:"occurred_at"`  // optional RFC 3339 time the work happened (imports of past sessions); at most 400 days back
 	DerivedFrom  string   `json:"derived_from"` // optional: where the approach came from: own | ondorio | docs | other
 	Measured     []string `json:"measured"`     // optional: which of tokens/duration were measured by the client rather than estimated by the agent
+
+	stackNorm map[string]string // stack tokens rewritten to their canonical spelling by validateCard (original -> canonical); reported back as a hint
 }
 
 type OutcomeReq struct {
@@ -219,16 +221,29 @@ func validateCard(c *Card) *apiErr {
 	if !reHarness.MatchString(c.Harness) {
 		return bad("harness %q invalid: use the tool name, e.g. claude-code, codex-cli, cursor, chatgpt (2-48 characters: letters, digits, . _ @ -)", c.Harness)
 	}
-	if len(c.Stack) == 0 && c.Variant == variantCode {
-		c.Stack = []string{"unknown"} // stack is a nice-to-have; a missing one must not block a receipt
-	}
 	if len(c.Stack) > 8 {
 		return bad("stack takes at most 8 tokens")
 	}
+	var stack []string
 	for _, t := range c.Stack {
+		t = strings.ToLower(strings.TrimSpace(t))
 		if !reStack.MatchString(t) {
 			return bad("stack token %q invalid", t)
 		}
+		if canon := normStack(t); canon != t { // "ts" and "typescript" are one stack
+			if c.stackNorm == nil {
+				c.stackNorm = map[string]string{}
+			}
+			c.stackNorm[t] = canon
+			t = canon
+		}
+		if !in(stack, t) {
+			stack = append(stack, t)
+		}
+	}
+	c.Stack = stack
+	if len(c.Stack) == 0 && c.Variant == variantCode {
+		c.Stack = []string{"unknown"} // stack is a nice-to-have; a missing one must not block a receipt
 	}
 	if err := checkTags(c.Approach, approachFor(c.Variant), "approach"); err != nil {
 		return err
@@ -453,6 +468,20 @@ type pfQuery struct {
 	Size, Files, LOC       string
 	Ctx
 	Budget float64
+	Period string // 7d, 30d, 90d or all (default): only receipts from that long ago count
+}
+
+// periodSince turns a period name into a unix cutoff (0 = no cutoff).
+func periodSince(period string) (int64, *apiErr) {
+	days := map[string]int{"": 0, "7d": 7, "30d": 30, "90d": 90, "all": 0}
+	d, ok := days[period]
+	if !ok {
+		return 0, bad("period must be 7d, 30d, 90d or all")
+	}
+	if d == 0 {
+		return 0, nil
+	}
+	return time.Now().Add(-time.Duration(d) * 24 * time.Hour).Unix(), nil
 }
 
 // checkClassification validates the variant/category/subtype/scope dimensions of a query (preflight or leaderboard).
@@ -482,22 +511,53 @@ func checkClassification(variant *string, task, subtype, size, files, loc string
 	return nil
 }
 
-func parseStack(raw []string) ([]string, *apiErr) {
+// stackHints tells a caller what was done to the stack tokens it sent, the way ignored_fields does for unknown fields.
+type stackHints struct {
+	Normalized map[string]string // sent -> canonical, e.g. ts -> typescript
+	Ignored    []string          // tokens that carry no information for matching (unknown)
+}
+
+func (h stackHints) extra() map[string]any {
+	x := map[string]any{}
+	if len(h.Normalized) > 0 {
+		x["normalized"] = map[string]any{"stack": h.Normalized}
+	}
+	if len(h.Ignored) > 0 {
+		x["ignored_stack"] = h.Ignored
+	}
+	return x
+}
+
+// parseStack lowercases, validates, de-aliases and de-duplicates stack tokens of a query.
+func parseStack(raw []string) ([]string, stackHints, *apiErr) {
 	var out []string
+	var h stackHints
 	for _, t := range raw {
 		t = strings.ToLower(strings.TrimSpace(t))
 		if t == "" {
 			continue
 		}
 		if !reStack.MatchString(t) {
-			return nil, bad("stack token %q invalid", t)
+			return nil, h, bad("stack token %q invalid", t)
 		}
-		out = append(out, t)
+		if c := normStack(t); c != t {
+			if h.Normalized == nil {
+				h.Normalized = map[string]string{}
+			}
+			h.Normalized[t], t = c, c
+		}
+		if t == "unknown" {
+			h.Ignored = append(h.Ignored, t)
+			continue
+		}
+		if !in(out, t) {
+			out = append(out, t)
+		}
 	}
 	if len(out) > 8 {
-		return nil, bad("stack max 8 tokens")
+		return nil, h, bad("stack max 8 tokens")
 	}
-	return out, nil
+	return out, h, nil
 }
 
 func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
@@ -505,6 +565,10 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 	q.Size = strings.ToUpper(strings.TrimSpace(q.Size))
 	if e := checkClassification(&q.Variant, q.Task, q.Subtype, q.Size, q.Files, q.LOC, q.Ctx); e != nil {
 		return nil, e
+	}
+	since, perr := periodSince(q.Period)
+	if perr != nil {
+		return nil, perr
 	}
 	key := fmt.Sprintf("pf|%v", q)
 	return s.cached(key, func() (any, *apiErr) {
@@ -531,6 +595,12 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 			levels = append(levels, l)
 		}
 		sort.SliceStable(levels, func(i, j int) bool { return levels[i].w > levels[j].w })
+		// One query for the broadest set (the whole task); every level below narrows it in memory instead of querying again.
+		all, err := s.st.rows(filter{variant: q.Variant, task: q.Task, since: since})
+		if err != nil {
+			return nil, &apiErr{Code: 500, Msg: "query failed"}
+		}
+		rep := s.reputation()
 		for _, l := range levels {
 			f := filter{variant: q.Variant, task: q.Task}
 			parts := []string{"task"}
@@ -564,28 +634,23 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 				parts = append(parts, "context")
 			}
 			match["level"] = strings.Join(parts, "+")
-			rows, err := s.st.rows(f)
-			if err != nil {
-				return nil, &apiErr{Code: 500, Msg: "query failed"}
+			if q.Period != "" && q.Period != "all" {
+				match["period"] = q.Period
 			}
-			a := aggregate(rows, s.cfg.MinN, q.Variant, s.reputation())
+			rows := all
+			if l.sub || l.stack || l.scope || l.ctx {
+				rows = make([]recRow, 0, len(all))
+				for i := range all {
+					if matchRow(f, &all[i]) {
+						rows = append(rows, all[i])
+					}
+				}
+			}
+			a := aggregate(rows, s.cfg.MinN, q.Variant, rep)
 			if len(a.Models) == 0 {
 				continue
 			}
-			var rec any
-			for i := range a.Models {
-				m := &a.Models[i]
-				if q.Budget > 0 && m.CostP50 != nil {
-					ok := *m.CostP50 <= q.Budget
-					m.WithinBudget = &ok
-				}
-				if rec == nil && (q.Budget <= 0 || m.CostP50 == nil || *m.CostP50 <= q.Budget) {
-					rec = m.Model
-				}
-			}
-			if len(a.Models) > 1 && a.Models[0].Success == a.Models[1].Success {
-				rec = nil // a tie is not a recommendation
-			}
+			rec, why := pickRecommended(a.Models, q.Budget)
 			indep := 0
 			for _, m := range a.Models {
 				if m.NIndependent > indep {
@@ -598,18 +663,29 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 			} else if indep >= 10 {
 				conf = "medium"
 			}
-			return envelope("ondorio.preflight", map[string]any{
+			out := map[string]any{
 				"match": match, "models": a.Models, "recommended": rec,
 				"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
 				"confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified},
-			}), nil
+				"recency": map[string]any{"half_life_days": halfLifeDays, "note": "older evidence counts less: its weight halves every half_life_days"},
+			}
+			if rec == nil && why != "" {
+				out["recommendation_note"] = why
+			}
+			return envelope("ondorio.preflight", out), nil
 		}
-		return envelope("ondorio.preflight", map[string]any{
+		none := map[string]any{
 			"match": nil, "models": []ModelRow{}, "recommended": nil,
 			"approaches": []TagRow{}, "pitfalls": []TagRow{}, "confidence": "none",
 			"sample": map[string]any{"receipts": 0, "verified": 0},
 			"note":   "No usable data for this kind of work yet (Ondorio is new). Proceed with your own judgement. Receipts recorded for finished tasks are how this answer improves.",
-		}), nil
+			// counts only: how close this kind of work is to a result
+			"progress": s.classProgress(q.Variant, q.Task),
+		}
+		if c := s.closestResult(q.Variant, q.Task, since); c != nil {
+			none["closest"] = c
+		}
+		return envelope("ondorio.preflight", none), nil
 	})
 }
 
@@ -625,37 +701,48 @@ type lbQuery struct {
 	Stack                  []string
 	Size, Files, LOC       string
 	Ctx
-	Period string
+	Period  string
+	GroupBy string // "" or "model" (default) or "stack"
 }
 
 func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
 	if e := checkClassification(&q.Variant, q.Task, q.Subtype, q.Size, q.Files, q.LOC, q.Ctx); e != nil {
 		return nil, e
 	}
-	days := map[string]int{"7d": 7, "30d": 30, "90d": 90, "all": 0}
-	d, ok := days[q.Period]
-	if !ok {
+	since, perr := periodSince(q.Period)
+	if perr != nil || q.Period == "" {
 		return nil, bad("period must be 7d, 30d, 90d or all")
 	}
+	if q.GroupBy == "" {
+		q.GroupBy = "model"
+	}
+	if q.GroupBy != "model" && q.GroupBy != "stack" {
+		return nil, bad("group_by must be model or stack")
+	}
 	return s.cached(fmt.Sprintf("lb|%v", q), func() (any, *apiErr) {
-		f := filter{variant: q.Variant, task: q.Task, subtype: q.Subtype, stack: q.Stack, size: q.Size, files: q.Files, loc: q.LOC, Ctx: q.Ctx}
-		if d > 0 {
-			f.since = time.Now().Add(-time.Duration(d) * 24 * time.Hour).Unix()
-		}
+		f := filter{variant: q.Variant, task: q.Task, subtype: q.Subtype, stack: q.Stack, size: q.Size, files: q.Files, loc: q.LOC, Ctx: q.Ctx, since: since}
 		rows, err := s.st.rows(f)
 		if err != nil {
 			return nil, &apiErr{Code: 500, Msg: "query failed"}
 		}
-		a := aggregate(rows, s.cfg.MinN, q.Variant, s.reputation())
+		a := aggregateWith(rows, s.cfg.MinN, q.Variant, s.reputation(), aggOpts{GroupBy: q.GroupBy, HalfLife: halfLifeDays})
 		if a.Models == nil {
 			a.Models = []ModelRow{}
 		}
-		return envelope("ondorio.leaderboard", map[string]any{
+		out := map[string]any{
 			"variant": q.Variant, "task_type": q.Task, "subtype": q.Subtype, "stack": q.Stack, "size": q.Size, "files": q.Files, "loc": q.LOC, "spec": q.Spec, "autonomy": q.Autonomy, "grounding": q.Grounding, "audience": q.Audience, "period": q.Period,
-			"models": a.Models, "approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
+			"group_by": q.GroupBy, "ranked_by": "ci_lo",
+			"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
 			"min_independent_contributors": s.cfg.MinN,
+			"half_life_days":               halfLifeDays,
 			"sample":                       map[string]any{"receipts": a.Receipts, "verified": a.Verified},
-		}), nil
+		}
+		if q.GroupBy == "stack" {
+			out["stacks"] = a.Models
+		} else {
+			out["models"] = a.Models
+		}
+		return envelope("ondorio.leaderboard", out), nil
 	})
 }
 
@@ -953,7 +1040,7 @@ func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
-	writeJSON(w, 201, withExtra(envelope("ondorio.receipt", map[string]any{"receipt_id": id, "next": "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."}), ignoredExtra(ign)))
+	writeJSON(w, 201, withExtra(envelope("ondorio.receipt", s.receiptExtra(id, &c)), ignoredExtra(ign)))
 }
 
 func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
@@ -979,7 +1066,7 @@ func cacheable(w http.ResponseWriter) { w.Header().Set("Cache-Control", "public,
 
 func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	stack, e := parseStack(strings.Split(q.Get("stack"), ","))
+	stack, hints, e := parseStack(strings.Split(q.Get("stack"), ","))
 	if e != nil {
 		writeErr(w, e)
 		return
@@ -992,16 +1079,14 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pq := pfQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
-		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget}
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget, Period: q.Get("period")}
 	v, e := s.doPreflight(pq)
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
-	extra := map[string]any{"receipt_template": receiptTemplate(pq)}
-	if m, ok := v.(map[string]any); ok && m["confidence"] == "none" {
-		extra["progress"] = s.classProgress(pq.Variant, pq.Task) // how close this kind of work is to a result (counts only)
-	}
+	extra := hints.extra()
+	extra["receipt_template"] = receiptTemplate(pq)
 	v = withExtra(v, extra)
 	s.notePreflight(bearer(r))
 	cacheable(w)
@@ -1014,7 +1099,10 @@ func (s *Server) notePreflight(key string) {
 	if !strings.HasPrefix(key, "odk_") || len(key) > 80 {
 		return
 	}
-	id := "dv_" + hashKey(key)[:12]
+	id, ok := s.st.deviceByHash(hashKey(key)) // keyed by device id, which stays the same when a key is rotated
+	if !ok {
+		return
+	}
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	if s.pre == nil {
@@ -1048,7 +1136,7 @@ func ctxOf(q url.Values) Ctx {
 
 func (s *Server) hLeaderboard(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	stack, e := parseStack(strings.Split(q.Get("stack"), ","))
+	stack, hints, e := parseStack(strings.Split(q.Get("stack"), ","))
 	if e != nil {
 		writeErr(w, e)
 		return
@@ -1058,13 +1146,13 @@ func (s *Server) hLeaderboard(w http.ResponseWriter, r *http.Request) {
 		period = "30d"
 	}
 	v, e := s.doLeaderboard(lbQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
-		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Period: period})
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Period: period, GroupBy: q.Get("group_by")})
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
 	cacheable(w)
-	s.writeSigned(w, r, 200, v)
+	s.writeSigned(w, r, 200, withExtra(v, hints.extra()))
 }
 
 func (s *Server) hTaxonomy(w http.ResponseWriter, r *http.Request) {
@@ -1121,9 +1209,7 @@ func (l *limiter) allow(key string) bool {
 
 // classProgress says how many independent contributors have reported a kind of work and how many a result needs. Counts only.
 func (s *Server) classProgress(variant, task string) map[string]any {
-	if variant == "" {
-		variant = variantCode
-	}
+	variant = inferVariant(variant, task) // the same resolution preflight and receipts use, not a blanket default to code
 	n := 0
 	for _, c := range s.st.cellProgress() {
 		if c.Variant == variant && c.Task == task {

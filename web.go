@@ -449,6 +449,10 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("POST /v1/classify", s.limit(s.read, s.hClassify))
 	mux.HandleFunc("GET /v1/stats", s.limit(s.read, s.hStats))
 	mux.HandleFunc("GET /v1/me", s.limit(s.read, s.hMe))
+	mux.HandleFunc("POST /v1/devices/rotate", s.limit(s.write, s.hRotate))
+	mux.HandleFunc("POST /v1/devices/revoke", s.limit(s.write, s.hRevoke))
+	mux.HandleFunc("GET /f/{token}", s.limit(s.pages, s.hFeedbackGet))
+	mux.HandleFunc("POST /f/{token}", s.limit(s.write, s.hFeedbackPost))
 	mux.HandleFunc("POST /mcp", s.hMCP)
 	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "POST")

@@ -34,11 +34,12 @@ func TestVersionsAgree(t *testing.T) {
 		t.Errorf("client/package.json %q != server version const %q", want, version)
 	}
 	for name, got := range map[string]string{
-		"site/openapi.json":                read("site/openapi.json", "info", "version"),
-		"site/.well-known/mcp.json":        read("site/.well-known/mcp.json", "version"),
-		"registry/server.json":             read("registry/server.json", "version"),
-		"registry/server.json packages[0]": read("registry/server.json", "packages", "0", "version"),
-		"plugins/ondorio plugin.json":      read("plugins/ondorio/.claude-plugin/plugin.json", "version"),
+		"site/openapi.json":                     read("site/openapi.json", "info", "version"),
+		"site/.well-known/mcp.json":             read("site/.well-known/mcp.json", "version"),
+		"site/.well-known/mcp/server-card.json": read("site/.well-known/mcp/server-card.json", "serverInfo", "version"),
+		"registry/server.json":                  read("registry/server.json", "version"),
+		"registry/server.json packages[0]":      read("registry/server.json", "packages", "0", "version"),
+		"plugins/ondorio plugin.json":           read("plugins/ondorio/.claude-plugin/plugin.json", "version"),
 	} {
 		if got != want {
 			t.Errorf("%s says %q, want %q", name, got, want)
