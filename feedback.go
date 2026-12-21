@@ -83,6 +83,9 @@ func feedbackPage(w http.ResponseWriter, code int, body string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	// The site-wide policy has form-action 'none', which makes browsers silently drop this page's form submit. This page is the one
+	// place that posts a form, back to itself, so allow exactly that.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	w.WriteHeader(code)
 	fmt.Fprint(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Was it useful? - Ondorio</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:12vh auto;padding:0 1rem;color:#1a1a1a}button{font:inherit;padding:.6rem 1.1rem;margin:.25rem .25rem .25rem 0;border:1px solid #888;border-radius:.5rem;background:#fff;cursor:pointer}fieldset{border:0;padding:0;margin:1rem 0}label{display:block;margin:.2rem 0}small{color:#555}</style></head><body>`+body+`</body></html>`)

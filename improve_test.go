@@ -429,6 +429,9 @@ func TestFeedbackLink(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(string(page), "Yes, useful") || resp.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("page: %d %s", resp.StatusCode, page)
 	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") || strings.Contains(csp, "form-action 'none'") {
+		t.Fatalf("feedback page must allow its own form post, csp: %s", csp)
+	}
 	var n int
 	s.st.db.QueryRow(`SELECT COUNT(*) FROM outcome WHERE receipt_id=?`, id).Scan(&n)
 	if n != 0 {
