@@ -30,12 +30,23 @@ svg.chart{width:100%;height:auto}svg text{fill:var(--dim);font-size:10px}.legend
 .funnel{display:grid;gap:8px}.fr{display:grid;grid-template-columns:150px 1fr 120px;gap:10px;align-items:center;font-size:13px}.fr .bar2{height:14px;background:var(--panel2);border-radius:7px;overflow:hidden}.fr .bar2 i{display:block;height:100%;background:var(--accent);border-radius:7px;min-width:2px}.fr .c{text-align:right;font-variant-numeric:tabular-nums}.fr .c small{color:var(--dim);display:block;font-size:11px}
 .meter{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;min-width:70px}.meter i{display:block;height:100%;background:var(--yellow)}
 @media (max-width:720px){main{padding:0 12px 40px}.fr{grid-template-columns:96px 1fr 84px}h1{font-size:16px}.head{position:static;padding-top:10px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi .v{font-size:20px}.kpi .d{font-size:11px}.card{padding:12px}.top .sp{display:none}.tabs button,.pills button{padding:5px 10px}.bar{gap:8px 12px}.bar .bar.nomt{width:100%}}
+[hidden]{display:none!important}
+.skel{height:84px;border-radius:12px;background:linear-gradient(90deg,var(--panel),var(--panel2),var(--panel));background-size:200% 100%;animation:sk 1.2s linear infinite}@keyframes sk{to{background-position:-200% 0}}
+.skel.tall{height:220px}#content.loading{opacity:.55;transition:opacity .15s}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}#content.loading{transition:none}}
+.attn{border:1px solid var(--yellow);border-radius:12px;padding:10px 14px;margin-bottom:14px;background:var(--panel)}.attn h2{color:var(--yellow);margin-bottom:6px}.attn ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.attn a{color:var(--text)}.attn .tag{margin-right:6px}
+.pw{display:flex;gap:6px}.pw input{flex:1}.banner button{margin-left:10px}
 </style></head><body><main id="app"></main>
 <script nonce="{{NONCE}}">
 "use strict";
 const root = document.getElementById("app");
-const st = { tab: "overview", range: "30d", variant: "", from: "", to: "", interval: "", route: "", method: "", status: "", audience: "", live: false };
-let timer = null;
+const st = { tab: "overview", range: "30d", variant: "", from: "", to: "", interval: "", route: "", method: "", status: "", audience: "", live: "" };
+let timer = null, chrome = null, content = null, seq = 0, signedIn = false;
+// the view lives in the URL (?tab=traffic&range=7d&status=5xx) so a refresh keeps it and a view can be shared or bookmarked
+const URLKEYS = ["tab", "range", "variant", "from", "to", "interval", "route", "method", "status", "audience", "live"];
+(function(){ const q = new URLSearchParams(location.search); for(const k of URLKEYS) if(q.has(k)) st[k] = q.get(k); if(!["overview", "traffic", "product"].includes(st.tab)) st.tab = "overview"; if(!["24h", "7d", "30d", "90d", "all"].includes(st.range)) st.range = "30d"; })();
+function urlFor(over){ const o = Object.assign({}, st, over || {}), q = new URLSearchParams(); for(const k of URLKEYS){ const v = o[k]; if(v && !(k === "tab" && v === "overview") && !(k === "range" && v === "30d")) q.set(k, v); } const t = q.toString(); return location.pathname + (t ? "?" + t : ""); }
+const writeUrl = () => history.replaceState(null, "", urlFor());
 function h(tag, attrs){ const el = document.createElement(tag);
   for(const [k, v] of Object.entries(attrs || {})){ if(v === false || v == null) continue; if(k === "class") el.className = v; else if(k === "css") Object.assign(el.style, v); else if(k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : v); }
   for(const kid of [].slice.call(arguments, 2).flat()){ if(kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); } return el; }
@@ -51,7 +62,7 @@ const fmtTs = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T"
 const modeName = v => v === "code" ? "Code" : v === "normal" ? "Normal" : v;
 async function api(path, q){ const u = new URL(path, location.origin); for(const [k, v] of Object.entries(q || {})) if(v) u.searchParams.set(k, v);
   const r = await fetch(u, { credentials: "same-origin" }); if(r.status === 401) throw Object.assign(new Error("auth"), { auth: true });
-  if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }
+  if(!r.ok) throw new Error("HTTP " + r.status); signedIn = true; return r.json(); }
 
 // the traffic API keeps 90 days; "all" means everything it has
 const trafficRange = () => st.range === "all" ? "90d" : st.range;
@@ -78,28 +89,48 @@ function lineChart(series, lines){ const W = 760, H = 210, L = 40, R = 8, T = 8,
     tip.textContent = series[i].t.replace("T", " ") + "  " + lines.map(l => l.l + " " + num(series[i][l.k] || 0)).join("  -  "); });
   return h("div", {}, h("div", { class: "legend" }, lines.map(l => h("span", {}, h("i", { css: { background: l.c } }), l.l))), svg, tip); }
 
-function login(msg){ clearInterval(timer);
-  const input = h("input", { type: "password", autocomplete: "current-password", placeholder: "Admin token", required: true, autofocus: true }); const err = h("div", { class: "err" }, msg || "");
+function login(msg){ clearInterval(timer); seq++; chrome = null; content = null;
+  const input = h("input", { type: "password", autocomplete: "current-password", placeholder: "Admin token", required: true, autofocus: true, "aria-label": "Admin token" });
+  const err = h("div", { class: "err", role: "alert" }, msg || (signedIn ? "Session expired, sign in again." : "")); signedIn = false;
+  const show = h("button", { type: "button", "aria-pressed": "false", onclick: () => { const on = input.type === "password"; input.type = on ? "text" : "password"; show.textContent = on ? "Hide" : "Show"; show.setAttribute("aria-pressed", on ? "true" : "false"); } }, "Show");
   root.replaceChildren(h("form", { class: "login", onsubmit: async e => { e.preventDefault(); err.textContent = "";
     const r = await fetch("/admin/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: input.value }) });
     input.value = ""; if(r.ok) render(); else err.textContent = r.status === 429 ? "Too many attempts, wait a minute." : "Wrong token."; } },
-    h("h1", {}, "Ondorio admin"), h("div", { class: "note" }, "Authorised use only."), input, err, h("button", { class: "primary", type: "submit" }, "Sign in"))); }
+    h("h1", {}, "Ondorio admin"), h("div", { class: "note" }, "Authorised use only."), h("div", { class: "pw" }, input, show), err, h("button", { class: "primary", type: "submit" }, "Sign in"))); }
 
-// ---------- shared chrome: one header, one range control, one mode control ----------
-const pills = (opts, cur, on, label) => h("div", { class: "pills", role: "group", "aria-label": label }, opts.map(([v, l]) => h("button", { class: cur === v ? "on" : "", "aria-pressed": cur === v ? "true" : "false", onclick: () => on(v) }, l)));
+// ---------- shared chrome: built once and kept mounted; only the content area below it is re-rendered ----------
 const TABS = [["overview", "Overview"], ["traffic", "Traffic"], ["product", "Product data"]];
-function header(sub, extraFilters){
-  const rangeOn = v => { st.range = v; st.from = st.to = ""; render(); };
-  const modeUsed = st.tab !== "traffic";
-  return h("header", { class: "head" },
-    h("div", { class: "top" }, h("h1", {}, "Ondorio admin"), h("nav", { class: "tabs", "aria-label": "Sections" }, TABS.map(([id, l]) => h("button", { class: st.tab === id ? "on" : "", "aria-current": st.tab === id ? "page" : null, onclick: () => { st.tab = id; render(); } }, l))), h("div", { class: "sp" }),
-      h("button", { onclick: async () => { await fetch("/admin/logout", { method: "POST", credentials: "same-origin" }); login(); } }, "Sign out")),
-    h("div", { class: "bar" },
-      h("div", {}, h("span", { class: "lbl" }, "Range"), pills([["24h", "24 h"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["all", "All"]], st.from && st.to ? "" : st.range, rangeOn, "Range")),
-      modeUsed ? h("div", {}, h("span", { class: "lbl" }, "Mode"), pills([["", "Both"], ["code", "Code"], ["normal", "Normal"]], st.variant, v => { st.variant = v; render(); }, "Mode")) : null,
-      extraFilters),
-    sub ? h("div", { class: "sub" }, sub) : null); }
-const fail = e => { if(e.auth) return login(); root.replaceChildren(h("div", { class: "banner" }, "Could not load: " + e.message)); };
+function pillGroup(opts, get, on, label){ const btns = opts.map(([v, l]) => h("button", { onclick: () => on(v) }, l)); const el = h("div", { class: "pills", role: "group", "aria-label": label }, btns);
+  return { el, sync(){ const cur = get(); btns.forEach((b, i) => { const sel = opts[i][0] === cur; b.className = sel ? "on" : ""; b.setAttribute("aria-pressed", sel ? "true" : "false"); }); } }; }
+function setFilter(k, v){ st[k] = v; if((k === "from" || k === "to") && !(st.from && st.to)) return; render(); }
+function trafficFilters(){ const sels = {};
+  const mk = (k, label) => { const s = h("select", { onchange: e => setFilter(k, e.target.value) }); sels[k] = s; return h("label", { class: "f" }, label, s); };
+  const fill = (k, opts) => { sels[k].replaceChildren(...opts.map(o => { const a = Array.isArray(o) ? o : [o, o]; return h("option", { value: a[0] }, a[1]); })); sels[k].value = String(st[k] || ""); };
+  const from = h("input", { type: "date", onchange: e => setFilter("from", e.target.value) }), to = h("input", { type: "date", onchange: e => setFilter("to", e.target.value) });
+  const nodes = [h("label", { class: "f" }, "From (UTC)", from), h("label", { class: "f" }, "To", to), mk("interval", "Interval"), mk("route", "Route"), mk("method", "Method"), mk("status", "Outcome"), mk("audience", "Audience"), mk("live", "Live"),
+    h("button", { onclick: () => { const u = new URL("/admin/api/traffic.csv", location.origin); for(const [k, v] of Object.entries(fullTrafficQuery())) if(v) u.searchParams.set(k, v); location.href = u; } }, "Export CSV")];
+  fill("status", [["", "All"], ["2xx", "2xx OK"], ["3xx", "3xx redirect"], ["reject", "Rejected (400/401/403/405/413/429...)"], ["404", "Not found"], ["4xx", "Other 4xx"], ["5xx", "5xx server error"], ["aborted", "Client aborted"], ["failed", "All failures"]]);
+  fill("audience", [["", "Everyone"], ["client", "Ondorio / agent clients"], ["browser", "Browsers"], ["crawler", "Crawlers & monitors"], ["script", "Scripts & unknown"]]);
+  fill("live", [["", "Off"], ["1", "Every 30 s"]]); fill("interval", [["", "Auto"], ["1m", "1 minute"], ["5m", "5 minutes"], ["15m", "15 minutes"], ["1h", "1 hour"], ["6h", "6 hours"], ["1d", "1 day"]]); fill("route", [["", "All"]]); fill("method", [["", "All"]]);
+  return { nodes, sync(){ from.value = st.from; to.value = st.to; for(const k of Object.keys(sels)) sels[k].value = String(st[k] || ""); },
+    options(d){ fill("interval", [["", "Auto (" + d.window.interval + ")"], ["1m", "1 minute"], ["5m", "5 minutes"], ["15m", "15 minutes"], ["1h", "1 hour"], ["6h", "6 hours"], ["1d", "1 day"]]); fill("route", [["", "All"], ...d.facets.routes]); fill("method", [["", "All"], ...d.facets.methods]); } }; }
+function buildChrome(){
+  const tabBtns = TABS.map(([id]) => h("button", { onclick: () => { st.tab = id; content.replaceChildren(); render(); } }, TABS.find(t => t[0] === id)[1]));
+  const range = pillGroup([["24h", "24 h"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["all", "All"]], () => st.from && st.to ? "" : st.range, v => { st.range = v; st.from = st.to = ""; render(); }, "Range");
+  const mode = pillGroup([["", "Both"], ["code", "Code"], ["normal", "Normal"]], () => st.variant, v => { st.variant = v; render(); }, "Mode");
+  const modeBox = h("div", {}, h("span", { class: "lbl" }, "Mode"), mode.el), tf = trafficFilters(), trafficBar = h("div", { class: "bar nomt" }, tf.nodes), subEl = h("div", { class: "sub", "aria-live": "polite" });
+  const el = h("header", { class: "head" },
+    h("div", { class: "top" }, h("h1", {}, "Ondorio admin"), h("nav", { class: "tabs", "aria-label": "Sections" }, tabBtns), h("div", { class: "sp" }),
+      h("button", { onclick: async () => { await fetch("/admin/logout", { method: "POST", credentials: "same-origin" }); signedIn = false; login(); } }, "Sign out")),
+    h("div", { class: "bar" }, h("div", {}, h("span", { class: "lbl" }, "Range"), range.el), modeBox, trafficBar), subEl);
+  content = h("div", { id: "content" }); root.replaceChildren(el, content); chrome = { tabBtns, range, mode, modeBox, trafficBar, subEl, tf }; }
+function syncChrome(){ chrome.tabBtns.forEach((b, i) => { const on = TABS[i][0] === st.tab; b.className = on ? "on" : ""; if(on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  chrome.range.sync(); chrome.mode.sync(); chrome.modeBox.hidden = st.tab === "traffic"; chrome.trafficBar.hidden = st.tab !== "traffic"; chrome.tf.sync(); }
+// paint replaces only the content area; a result from a superseded request is dropped
+function paint(my, sub, ...kids){ if(my !== seq) return false; chrome.subEl.textContent = sub || ""; content.classList.remove("loading"); content.removeAttribute("aria-busy"); content.replaceChildren(...kids.flat().filter(Boolean)); return true; }
+const skeleton = () => h("div", { "aria-label": "Loading" }, h("div", { class: "grid kpis" }, [1, 2, 3, 4, 5].map(() => h("div", { class: "skel" }))), h("div", { class: "grid two mt" }, h("div", { class: "skel tall" }), h("div", { class: "skel tall" })));
+function fail(e, my){ if(e.auth) return login(); if(my !== seq) return; content.classList.remove("loading"); content.removeAttribute("aria-busy");
+  content.replaceChildren(h("div", { class: "banner", role: "alert" }, "Could not load: " + e.message, h("button", { onclick: () => render() }, "Retry"))); }
 
 // ---------- Overview ----------
 function minN(p){ return p.min_n || 3; }
@@ -128,11 +159,20 @@ const channelsCard = t => card("Where visitors come from", table([{ l: "Source",
 const mcpCard = t => card("MCP: what agents do", table([{ l: "Method or tool", f: "name", k: 1 }, { l: "Worked", f: "ok", n: 1 }, { l: "Rejected", f: "reject", n: 1 },
   { l: "Why rejected", r: r => Object.entries(r.reasons || {}).map(e => e[0] + " " + e[1]).join(", ") || "-" }], t.mcp || [], "No MCP traffic in this window yet."),
   h("div", { class: "note" }, "Tools list and initialize are handshakes; tools/call rows are real use. Reasons are fixed categories (unknown_field, bad_enum, bad_format, bad_json, rate_limit, auth, validation); calls made before reasons were recorded show no reason."));
-async function renderOverview(){ clearInterval(timer); let t, p;
-  try { [t, p] = await Promise.all([api("/admin/api/traffic", trafficQuery()), api("/admin/api/product", productQuery())]); } catch(e){ return fail(e); }
+function attention(t, p){ const m = t.totals.metrics, pt = p.totals, need = minN(p), items = [];
+  if(t.health && t.health.flush_error) items.push({ lvl: "bad", text: "Writing to the database failed: " + t.health.flush_error, to: { tab: "traffic" } });
+  if(m.requests >= 50 && m.server_error * 100 / m.requests > 1) items.push({ lvl: "bad", text: ratio(m.server_error, m.requests) + " of requests were server errors (" + num(m.server_error) + ")", to: { tab: "traffic", status: "5xx" } });
+  if(m.requests >= 100 && m.rate_limited * 100 / m.requests > 5) items.push({ lvl: "warn", text: ratio(m.rate_limited, m.requests) + " of requests were rate-limited (" + num(m.rate_limited) + ")", to: { tab: "traffic", status: "reject" } });
+  const tot = pt.accepted + pt.quarantined; if(tot >= 20 && pt.quarantined * 100 / tot > 10) items.push({ lvl: "warn", text: ratio(pt.quarantined, tot) + " of receipts are quarantined (" + num(pt.quarantined) + ")", to: { tab: "product" } });
+  const one = p.by_class.filter(r => r.task_type && need - r.devices === 1).length; if(one) items.push({ lvl: "warn", text: num(one) + " task " + (one === 1 ? "class is" : "classes are") + " one contributor from publishing", to: { tab: "product" } });
+  if(!items.length) return null;
+  return h("section", { class: "attn", "aria-label": "Needs attention" }, h("h2", {}, "Needs attention"), h("ul", {}, items.map(i => h("li", {}, h("span", { class: "tag " + i.lvl }, i.lvl === "bad" ? "Problem" : "Check"),
+    h("a", { href: urlFor(i.to), onclick: e => { e.preventDefault(); Object.assign(st, i.to); render(); } }, i.text))))); }
+async function renderOverview(my){ let t, p;
+  try { [t, p] = await Promise.all([api("/admin/api/traffic", trafficQuery()), api("/admin/api/product", productQuery())]); } catch(e){ return fail(e, my); }
   const m = t.totals.metrics, pt = p.totals, daily = {}; for(const r of p.daily){ if(!st.variant || r.variant === st.variant) (daily[r.day] = daily[r.day] || { t: r.day + "T00:00", receipts: 0 }).receipts += r.receipts; }
   const need = minN(p);
-  root.replaceChildren(header("Window " + t.window.from.slice(0, 10) + " to " + t.window.to.slice(0, 10) + " UTC. Traffic follows the range; product data follows the work date (see Product data)."),
+  paint(my, "Window " + t.window.from.slice(0, 10) + " to " + t.window.to.slice(0, 10) + " UTC. Traffic follows the range; product data follows the work date (see Product data).", attention(t, p),
     h("div", { class: "grid kpis" },
       kp("Visitors", num(t.totals.unique_clients), num(m.agent_clients) + " agent / " + num(m.browsers) + " browser / " + num(m.crawlers) + " crawler requests"),
       kp("Requests", num(m.requests), pct(m.success_pct) + " success - " + num(m.server_error) + " server errors"),
@@ -146,18 +186,18 @@ async function renderOverview(){ clearInterval(timer); let t, p;
     sec("Activity over time"), h("div", { class: "grid two" },
       card("Requests per interval", lineChart(t.series, [{ k: "requests", l: "All", c: "#6aa8ff" }, { k: "ok", l: "2xx", c: "#45e0a0" }, { k: "rejected", l: "Rejected", c: "#ffd76a" }, { k: "server_error", l: "5xx", c: "#ff7a8a" }])),
       card("Receipts per day (by work date)", lineChart(Object.values(daily), [{ k: "receipts", l: "Receipts", c: "#45e0a0" }]))));
-  if(st.live) timer = setInterval(render, 30000); }
+}
 
 // ---------- Product data ----------
-async function renderProduct(){ clearInterval(timer); let d;
-  try { d = await api("/admin/api/product", productQuery()); } catch(e){ return fail(e); }
+async function renderProduct(my){ let d;
+  try { d = await api("/admin/api/product", productQuery()); } catch(e){ return fail(e, my); }
   const t = d.totals;
   const days = {}; for(const r of d.daily){ (days[r.day] = days[r.day] || { t: r.day + "T00:00", code: 0, normal: 0 })[r.variant] = r.receipts; }
   const pubTag = r => r.devices >= d.min_n ? h("span", { class: "tag good" }, "published") : h("span", { class: "tag warn" }, "needs " + (d.min_n - r.devices) + " more");
   const simple = (title, rows, label, f) => rows && rows.length ? card(title, table([{ l: label, f: f, k: 1 }, { l: "Receipts", f: "receipts", n: 1 }], rows, "No data.")) : null;
   const dist = d.distributions, codeKeys = ["size", "spec", "autonomy", "files_b", "loc_b"], normalKeys = ["size", "spec", "autonomy", "grounding", "audience", "io_in", "io_out"];
   const keys = st.variant === "code" ? codeKeys : st.variant === "normal" ? normalKeys : [...new Set([...codeKeys, ...normalKeys])];
-  root.replaceChildren(header("Range " + d.range + (d.variant ? " - " + modeName(d.variant) : "") + " - includes data below the publication threshold (min " + d.min_n + "). " + d.notes.dates),
+  paint(my, "Range " + d.range + (d.variant ? " - " + modeName(d.variant) : "") + " - includes data below the publication threshold (min " + d.min_n + "). " + d.notes.dates,
     h("div", { class: "grid kpis" },
       kp("Receipts", num(t.accepted), num(t.quarantined) + " quarantined"), kp("Contributing devices", num(t.devices), num(t.all_devices) + " registered, " + num(t.new_devices) + " new in range"),
       kp("Outcomes reported", num(t.outcomes), num(t.receipts_with_outcome) + " receipts have one"), kp("Outcome rate", ratio(t.receipts_with_outcome, t.receipts), "share of receipts later settled"),
@@ -177,24 +217,16 @@ async function renderProduct(){ clearInterval(timer); let d;
     card("How to read this", Object.values(d.notes).map(n => h("div", { class: "note" }, n)))); }
 
 // ---------- Traffic ----------
-async function renderTraffic(){ let d;
-  try { d = await api("/admin/api/traffic", fullTrafficQuery()); } catch(e){ clearInterval(timer); return fail(e); }
-  const t = d.totals, m = t.metrics, set = (k, v) => { st[k] = v; if((k === "from" || k === "to") && !(st.from && st.to)) return; render(); };
-  const sel = (k, label, opts) => h("label", { class: "f" }, label, h("select", { onchange: e => set(k, e.target.value) }, opts.map(o => { const a = Array.isArray(o) ? o : [o, o]; return h("option", { value: a[0], selected: String(st[k]) === String(a[0]) }, a[1]); })));
-  const filters = [
-    h("label", { class: "f" }, "From (UTC)", h("input", { type: "date", value: st.from, onchange: e => set("from", e.target.value) })), h("label", { class: "f" }, "To", h("input", { type: "date", value: st.to, onchange: e => set("to", e.target.value) })),
-    sel("interval", "Interval", [["", "Auto (" + d.window.interval + ")"], ["1m", "1 minute"], ["5m", "5 minutes"], ["15m", "15 minutes"], ["1h", "1 hour"], ["6h", "6 hours"], ["1d", "1 day"]]),
-    sel("route", "Route", [["", "All"], ...d.facets.routes]), sel("method", "Method", [["", "All"], ...d.facets.methods]),
-    sel("status", "Outcome", [["", "All"], ["2xx", "2xx OK"], ["3xx", "3xx redirect"], ["reject", "Rejected (400/401/403/405/413/429...)"], ["404", "Not found"], ["4xx", "Other 4xx"], ["5xx", "5xx server error"], ["aborted", "Client aborted"], ["failed", "All failures"]]),
-    sel("audience", "Audience", [["", "Everyone"], ["client", "Ondorio / agent clients"], ["browser", "Browsers"], ["crawler", "Crawlers & monitors"], ["script", "Scripts & unknown"]]),
-    sel("live", "Live", [["", "Off"], ["1", "Every 30 s"]]),
-    h("button", { onclick: () => { const u = new URL("/admin/api/traffic.csv", location.origin); for(const [k, v] of Object.entries(fullTrafficQuery())) if(v) u.searchParams.set(k, v); location.href = u; } }, "Export CSV")];
+async function renderTraffic(my){ let d;
+  try { d = await api("/admin/api/traffic", fullTrafficQuery()); } catch(e){ return fail(e, my); }
+  if(my !== seq) return; chrome.tf.options(d);
+  const t = d.totals, m = t.metrics;
   const rate = n => m.requests ? (n * 100 / m.requests).toFixed(2) + "% of requests" : "-";
   const hl = d.health, stale = hl.flush_error ? "Writing to the database failed: " + hl.flush_error : "";
   const outCols = [{ l: "Requests", f: "requests", n: 1 }, { l: "OK", f: "ok", n: 1 }, { l: "Rejected", f: "rejected", n: 1 }, { l: "404", f: "not_found", n: 1 }, { l: "5xx", f: "server_error", n: 1 }, { l: "p95", n: 1, r: r => ms(r.p95_ms) }];
   const pathCols = [{ l: "Path", f: "path", k: 1 }, { l: "Requests", f: "requests", n: 1 }, { l: "Rejected", n: 1, r: r => num(r.reject) }, { l: "404", n: 1, r: r => num(r["404"]) }, { l: "5xx", n: 1, r: r => num(r["5xx"]) }, { l: "Other 4xx", n: 1, r: r => num(r["4xx"]) }];
   const hidden = st.audience ? "Path tables are hidden while an audience filter is on." : null, act = t.activity;
-  root.replaceChildren(header(d.window.from + " to " + d.window.to + " (UTC) - " + d.window.points + " intervals of " + d.window.interval + " - recording since " + ago(hl.recording_since) + ", last data " + ago(hl.last_data) + ". Mode does not apply to traffic.", h("div", { class: "bar nomt" }, filters)),
+  paint(my, d.window.from + " to " + d.window.to + " (UTC) - " + d.window.points + " intervals of " + d.window.interval + " - recording since " + ago(hl.recording_since) + ", last data " + ago(hl.last_data) + ". Mode does not apply to traffic.",
     stale ? h("div", { class: "banner" }, stale) : null,
     h("div", { class: "grid kpis" },
       kp("Requests", num(m.requests), t.avg_rps + " req/s avg - peak " + num(t.peak_per_min) + "/min" + (t.peak_at ? " at " + t.peak_at.slice(5, 16).replace("T", " ") : "")),
@@ -217,8 +249,11 @@ async function renderTraffic(){ let d;
       card("Heaviest clients (hashed, rotates daily)", table([{ l: "Client", f: "client", k: 1 }, { l: "Agent", f: "agent" }, { l: "Requests", f: "requests", n: 1 }, { l: "Rejected", f: "rejected", n: 1 }, { l: "404", f: "not_found", n: 1 }, { l: "5xx", f: "server_error", n: 1 }], d.top_clients), h("div", { class: "note" }, "Spot a scanner or runaway agent here. Raw IP addresses are never stored.")),
       card("Methods", table([{ l: "Method", f: "key" }, { l: "Requests", f: "requests", n: 1 }, { l: "Rejected", f: "rejected", n: 1 }, { l: "5xx", f: "server_error", n: 1 }], d.by_method))),
     card("How to read this", Object.values(d.notes).map(n => h("div", { class: "note" }, n))));
-  clearInterval(timer); if(st.live) timer = setInterval(render, 30000); }
+}
 
-async function render(){ if(st.tab === "product") return renderProduct(); if(st.tab === "traffic") return renderTraffic(); return renderOverview(); }
+async function render(silent){ const my = ++seq; clearInterval(timer); writeUrl(); if(!chrome) buildChrome(); syncChrome();
+  if(!silent){ if(!content.firstChild) content.replaceChildren(skeleton()); else { content.classList.add("loading"); content.setAttribute("aria-busy", "true"); } }
+  if(st.tab === "product") await renderProduct(my); else if(st.tab === "traffic") await renderTraffic(my); else await renderOverview(my);
+  if(st.live && my === seq && st.tab !== "product") timer = setInterval(() => render(true), 30000); }
 render();
 </script></body></html>`
