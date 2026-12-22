@@ -39,6 +39,8 @@ If you want your own history (`ondorio_me`, or `scope: "me"` lookups that use on
 
 Privacy policy: https://ondorio.com/privacy
 Terms of service: https://ondorio.com/terms
+Documentation: https://ondorio.com/docs
+Support: https://ondorio.com/support (hello@ondorio.com)
 Trust model and limits: https://ondorio.com/trust
 
 ## Install

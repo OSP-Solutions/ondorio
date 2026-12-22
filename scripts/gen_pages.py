@@ -125,7 +125,7 @@ GROUPS = [("How it works", [("/code-mode", "Code mode"), ("/normal-mode", "Norma
 SINGLE = [("/try", "Try it")]
 FOOT_COLS = [("Product", [("/", "Home"), ("/start", "Get started"), ("/try", "Try it"), ("/code-mode", "Code mode"), ("/normal-mode", "Normal mode"), ("/state", "State of the data"), ("/taxonomy", "Classification"), ("/me", "Your contributions")]),
              ("Developers", [("/docs", "Docs"), ("/connect", "Connect"), ("/agents", "For agents"), ("/self-host", "Self-host"), ("/trust", "Trust and safety"), ("https://www.npmjs.com/package/ondorio", "npm"), ("/llms.txt", "llms.txt"), ("/openapi.json", "OpenAPI"), ("/sitemap.xml", "Sitemap")]),
-             ("Legal", [("/privacy", "Privacy"), ("/terms", "Terms")])]
+             ("Legal and help", [("/privacy", "Privacy"), ("/terms", "Terms"), ("/support", "Support")])]
 
 
 def _a(u, n, cur):
@@ -580,6 +580,26 @@ docker compose up --build -d</code></pre>
 pages["/self-host"] = ("self-host.html", shell("/self-host", "Self-Host Ondorio: Run Your Own Outcome Data Server",
     "Run your own Ondorio server with Docker from a clone of the repository, point the client at it, and keep your outcome data on your machine.",
     sh_body, [{"@type": "TechArticle", "headline": "Self-host Ondorio", "url": ORIGIN + "/self-host"}, faq_ld(SH_FAQ)], crumb="Self-host"))
+
+
+# ------------------------------------------------------------------ SUPPORT
+SUP_FAQ = [("Do I need an account?", "No. Reading and writing work without an account or a key. A device key is optional and only gives you your own history."),
+           ("How do I delete my data?", "If you created a device key, you can delete your cards with it (see the docs). Anonymous cards carry no key, so tell us the receipt id and we remove it."),
+           ("Something looks wrong in an answer.", "Report it with the receipt id or the page address. Answers always state their sample size, so a result built on very few reports is expected to be uncertain.")]
+sup_body = f"""<div class="hero"><h1>Support</h1>
+<p class="lede">Questions, problems or a data request about Ondorio: write to us and we will answer by email.</p></div>
+<section aria-labelledby="c1"><h2 id="c1">Contact</h2>
+<p>Email <a href="mailto:hello@ondorio.com">hello@ondorio.com</a>. Do not send prompts, code, file paths or secrets. Cards contain only enums and numbers, so a receipt id, the model and the task type are enough for most questions.</p></section>
+<section aria-labelledby="c2"><h2 id="c2">Bugs and requests</h2>
+<p>Open an issue at <a href="https://github.com/OSP-Solutions/ondorio/issues">github.com/OSP-Solutions/ondorio/issues</a>. For a security problem, follow <a href="https://github.com/OSP-Solutions/ondorio/blob/main/SECURITY.md">SECURITY.md</a> and write to the address above instead of opening a public issue.</p></section>
+<section aria-labelledby="c3"><h2 id="c3">Help yourself</h2>
+<ul><li><a href="/docs">Docs</a> and <a href="/connect">Connect</a>: set up the MCP server, plugin or client.</li>
+<li><a href="/self-host">Self-host</a>: run your own server.</li>
+<li><a href="/privacy">Privacy</a> and <a href="/terms">Terms</a>: what is stored and the rules of use.</li></ul></section>
+<section aria-labelledby="faq-h"><h2 id="faq-h">Questions</h2>{faq_html(SUP_FAQ)}</section>"""
+pages["/support"] = ("support.html", shell("/support", "Ondorio Support: Contact and Help",
+    "Contact Ondorio support, report a bug, or ask for your data to be removed. Email hello@ondorio.com.",
+    sup_body, [faq_ld(SUP_FAQ)], crumb="Support"))
 
 
 # ------------------------------------------------------------------ START

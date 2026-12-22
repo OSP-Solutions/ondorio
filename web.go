@@ -353,7 +353,7 @@ func (s *Server) hSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	o := s.cfg.Origin
 	urls := []u{{o + "/", lm}}
-	for _, p := range []string{"/start", "/connect", "/state", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/self-host", "/trust", "/taxonomy", "/privacy", "/terms", "/llms.txt", "/llms-full.txt", "/design.md"} {
+	for _, p := range []string{"/start", "/connect", "/state", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/self-host", "/trust", "/taxonomy", "/privacy", "/terms", "/support", "/llms.txt", "/llms-full.txt", "/design.md"} {
 		urls = append(urls, u{o + p, ""})
 	}
 	tasks, subs := s.publishedCells()
@@ -494,10 +494,10 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("GET /index.md", hMarkdown(site))
 	mux.HandleFunc("GET /code-mode", s.limit(s.pages, s.hPage(site, "code-mode.html")))
 	mux.HandleFunc("GET /normal-mode", s.limit(s.pages, s.hPage(site, "normal-mode.html")))
-	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect", "me", "self-host"} {
+	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect", "me", "self-host", "support"} {
 		mux.HandleFunc("GET /"+p, s.limit(s.pages, s.hPage(site, p+".html")))
 	}
-	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/terms.html", "/start.html", "/try.html", "/connect.html", "/me.html", "/self-host.html", "/index.html"} { // one canonical URL per page
+	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/terms.html", "/start.html", "/try.html", "/connect.html", "/me.html", "/self-host.html", "/support.html", "/index.html"} { // one canonical URL per page
 		to := strings.TrimSuffix(old, ".html")
 		if old == "/index.html" {
 			to = "/"

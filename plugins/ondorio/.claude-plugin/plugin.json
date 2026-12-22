@@ -18,5 +18,7 @@
     "consent"
   ],
   "privacyPolicyUrl": "https://ondorio.com/privacy",
-  "termsOfServiceUrl": "https://ondorio.com/terms"
+  "termsOfServiceUrl": "https://ondorio.com/terms",
+  "documentationUrl": "https://ondorio.com/docs",
+  "supportUrl": "https://ondorio.com/support"
 }
