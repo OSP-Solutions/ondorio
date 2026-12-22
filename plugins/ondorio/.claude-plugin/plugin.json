@@ -17,5 +17,6 @@
     "agents",
     "consent"
   ],
-  "privacyPolicyUrl": "https://ondorio.com/privacy"
+  "privacyPolicyUrl": "https://ondorio.com/privacy",
+  "termsOfServiceUrl": "https://ondorio.com/terms"
 }

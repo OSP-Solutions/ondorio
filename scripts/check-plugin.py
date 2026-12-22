@@ -63,6 +63,7 @@ else:
     b = open(os.path.join(root, ic[0]), "rb").read(); w, h2 = struct.unpack(">II", b[16:24]) if b[:4] == b"\x89PNG" else (0, 0)
     if ic[0].endswith(".png") and (w != h2 or not 512 <= w <= 2048 or len(b) > 2 << 20): add("WARN", f"icon must be square 512-2048 px under 2 MB (is {w}x{h2}, {len(b)} bytes)")
 if m.get("privacyPolicyUrl") is None: add("WARN", "set privacyPolicyUrl in plugin.json")
+if m.get("termsOfServiceUrl") is None: add("WARN", "set termsOfServiceUrl in plugin.json")
 if hk:
     if not isinstance(hk.get("hooks"), (dict,)) and "modules" not in hk: add("BLOCKS", "hooks.json needs a top-level hooks object or modules array")
     EVENTS = {"PreToolUse", "PostToolUse", "Notification", "UserPromptSubmit", "Stop", "SubagentStop", "PreCompact", "SessionStart", "SessionEnd"}

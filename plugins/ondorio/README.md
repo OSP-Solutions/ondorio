@@ -38,6 +38,7 @@ You do not need a key. A card published without one is anonymous: the server giv
 If you want your own history (`ondorio_me`, or `scope: "me"` lookups that use only your cards), create a device key yourself with the Ondorio command-line client and keep it. Hosting your own server is documented in the repository (`docs/self-hosting.md`); this plugin always talks to ondorio.com.
 
 Privacy policy: https://ondorio.com/privacy
+Terms of service: https://ondorio.com/terms
 Trust model and limits: https://ondorio.com/trust
 
 ## Install
