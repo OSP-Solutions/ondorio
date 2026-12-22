@@ -63,7 +63,7 @@ for f in tracked:
     if f.endswith((".png", ".jpg", ".zip", ".svg")) or f.startswith("docs/plan-"): continue
     try: t = open(f, encoding="utf-8").read()
     except (OSError, UnicodeDecodeError): continue
-    if "gmail.com" in t: fail(f"{f}: personal address (gmail.com) found; use hello@ondorio.com")
+    if "gmail" + ".com" in t: fail(f"{f}: personal address found; use hello@ondorio.com")
 
 # --- MCP surface is checked by the Go tests and the golden tools/list file ---
 if not os.path.exists("testdata/tools-list.golden.json"): fail("testdata/tools-list.golden.json missing (run UPDATE_GOLDEN=1 go test -run ToolsList)")
