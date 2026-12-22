@@ -125,6 +125,7 @@ const googlebot = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.co
 func TestCrawlablePagesAndSitemap(t *testing.T) {
 	ts, s := testServer(t, 1)
 	defer ts.Close()
+	s.cfg.IndexMinN = 1
 	s.cfg.GSCToken = "abcdefghijklmnopqrstuvwxyz012345"
 	s.cfg.GSCFile = "google0123456789abcdef.html"
 	ts.Config.Handler = s.routes(testSite())

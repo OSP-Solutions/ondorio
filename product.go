@@ -71,7 +71,7 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 		}
 		return nil
 	}
-	rep := map[string]any{"range": rng, "variant": variant, "min_n": s.cfg.MinN}
+	rep := map[string]any{"range": rng, "variant": variant, "min_n": s.cfg.MinN, "index_min_n": s.cfg.IndexMinN}
 	rep["totals"] = map[string]any{
 		"receipts":              one("SELECT COUNT(*) FROM receipt r WHERE "+where, args...),
 		"accepted":              one("SELECT COUNT(*) FROM receipt r WHERE "+ok1, args...),
@@ -79,8 +79,8 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 		"devices":               one("SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE "+where, args...),
 		"outcomes":              one("SELECT COUNT(*) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE "+where, args...),
 		"receipts_with_outcome": one("SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE "+where, args...),
-		"new_devices":           one("SELECT COUNT(*) FROM device WHERE created >= ?", since),
-		"all_devices":           one("SELECT COUNT(*) FROM device"),
+		"new_devices":           one("SELECT COUNT(*) FROM device WHERE kind<>'anon' AND created >= ?", since),
+		"all_devices":           one("SELECT COUNT(*) FROM device WHERE kind<>'anon'"),
 		"imported":              one("SELECT COUNT(*) FROM receipt r WHERE "+ok1+" AND r.imported=1", args...),
 		"imported_all":          one("SELECT COUNT(*) FROM receipt WHERE status='ok' AND imported=1"),
 		"unknown_outcome":       one("SELECT COUNT(*) FROM receipt r WHERE "+ok1+" AND r.self_outcome='unknown'", args...),
@@ -96,8 +96,16 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 			"devices":               one("SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE "+pw, pa...),
 			"receipts":              one("SELECT COUNT(*) FROM receipt r WHERE "+pw, pa...),
 			"receipts_with_outcome": one("SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE "+pw, pa...),
-			"new_devices":           one("SELECT COUNT(*) FROM device WHERE created >= ? AND created < ?", prevSince, since),
+			"new_devices":           one("SELECT COUNT(*) FROM device WHERE kind<>'anon' AND created >= ? AND created < ?", prevSince, since),
 		}
+	}
+	// identity: anonymous cards versus cards with an optional device key, and how many people ever created a key
+	rep["identity"] = map[string]any{
+		"anonymous":       one("SELECT COUNT(*) FROM receipt r WHERE "+ok1+" AND r.device_id LIKE 'an\\_%' ESCAPE '\\'", args...),
+		"device":          one("SELECT COUNT(*) FROM receipt r WHERE "+ok1+" AND r.device_id NOT LIKE 'an\\_%' ESCAPE '\\'", args...),
+		"keys":            one("SELECT COUNT(*) FROM device WHERE kind<>'anon'"),
+		"keys_with_cards": one("SELECT COUNT(DISTINCT device_id) FROM receipt WHERE device_id NOT LIKE 'an\\_%' ESCAPE '\\'"),
+		"keys_active":     one("SELECT COUNT(*) FROM (SELECT device_id FROM receipt WHERE device_id NOT LIKE 'an\\_%' ESCAPE '\\' GROUP BY device_id HAVING COUNT(*)>=2)"),
 	}
 	rep["by_variant"] = s.qrows("SELECT r.variant AS variant, COUNT(*) AS receipts, COUNT(DISTINCT r.device_id) AS devices FROM receipt r WHERE "+ok1+" GROUP BY r.variant ORDER BY receipts DESC", args...)
 	rep["by_class"] = s.qrows(`SELECT r.variant AS variant, r.task_type AS task_type, r.subtype AS subtype, COUNT(*) AS receipts,
@@ -139,7 +147,7 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 		SUM(r.cost_usd > 0) AS with_cost, SUM(r.subtype <> '' AND r.subtype <> 'other') AS with_subtype
 		FROM receipt r WHERE `+ok1+` GROUP BY 1`, args...)
 	rep["notes"] = map[string]string{
-		"published": "A class is published on the public site when at least min_n independent contributors reported on one model. 'devices' here is a close proxy.",
+		"published": "Answers exist from the first report (min_n). A result page is indexed and listed in the sitemap once a class has index_min_n reports.",
 		"scope":     "Everything above includes data below the publication threshold. Quarantined receipts are listed separately and excluded from all other tables.",
 		"dates":     "The range filters by when the work happened (receipt time), not when it was uploaded. Imported history keeps its original dates, so it only shows under wider ranges (90d or all); the Imported tile counts it regardless of range.",
 		"growth":    "Growth counts live receipts only (imported history is not engagement). Active devices are devices that sent a live receipt in the last 1, 7 or 30 days, whatever the range. Activation is the share of devices registered in the range that sent a first receipt.",

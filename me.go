@@ -123,7 +123,7 @@ func (s *Server) meView(dev string, limit int, pendingOnly bool) (map[string]any
 		"summary":           map[string]any{"counting": counting, "waiting": waiting, "set_aside": quarantined, "reduced_weight": reduced, "full_weight_in_days": fullWeightDays(weight), "pending_outcome": pending},
 		"recent":            recent,
 		"recent_that_count": counted,
-		"note":              "A result is published when " + fmt.Sprint(s.cfg.MinN) + " independent contributors report on one model. Your receipts count toward that once they carry weight; this view shows only your own data.",
+		"note":              "Answers show the number of reports behind every figure, from the first report. Your receipts count once they carry weight; this view shows only your own data.",
 	}), nil
 }
 

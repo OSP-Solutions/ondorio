@@ -62,7 +62,8 @@ func migrate(db *sql.DB) error {
 			{"loc_b", "TEXT NOT NULL DEFAULT ''"}, {"layers", "TEXT NOT NULL DEFAULT '[]'"}, {"had_tests", "INTEGER"}, {"greenfield", "INTEGER"},
 			{"io_in", "TEXT NOT NULL DEFAULT ''"}, {"io_out", "TEXT NOT NULL DEFAULT ''"},
 			{"status", "TEXT NOT NULL DEFAULT 'ok'"}, {"qreason", "TEXT NOT NULL DEFAULT ''"}, {"fp", "TEXT NOT NULL DEFAULT ''"},
-			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}},
+			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}, {"token_hash", "TEXT NOT NULL DEFAULT ''"}},
+		"device":  {{"kind", "TEXT NOT NULL DEFAULT 'device'"}},
 		"outcome": {{"accepted", "INTEGER"}, {"edited", "REAL"}, {"reused", "INTEGER"}},
 	}
 	for table, cols := range add {
@@ -134,6 +135,34 @@ func backfillLatest(db *sql.DB) error {
 func (s *Store) createDevice(id, keyHash string, ts int64) error {
 	_, err := s.db.Exec(`INSERT INTO device(id,key_hash,created) VALUES(?,?,?)`, id, keyHash, ts)
 	return err
+}
+
+// createAnon makes a one-off identity for a single keyless card. It has no key (the hash is a placeholder no key can match).
+func (s *Store) createAnon(id string, ts int64) error {
+	_, err := s.db.Exec(`INSERT INTO device(id,key_hash,created,kind) VALUES(?,?,?,'anon')`, id, "anon:"+id, ts)
+	return err
+}
+
+func (s *Store) dropAnon(id string) { s.db.Exec(`DELETE FROM device WHERE id=? AND kind='anon'`, id) }
+
+func (s *Store) setReceiptToken(id, hash string) {
+	s.db.Exec(`UPDATE receipt SET token_hash=? WHERE id=?`, hash, id)
+}
+
+// deviceByReceiptToken returns the owner of a receipt when the hash of its outcome token matches.
+func (s *Store) deviceByReceiptToken(receiptID, hash string) (string, bool) {
+	var dev string
+	if err := s.db.QueryRow(`SELECT device_id FROM receipt WHERE id=? AND token_hash<>'' AND token_hash=?`, receiptID, hash).Scan(&dev); err != nil {
+		return "", false
+	}
+	return dev, true
+}
+
+// anonDupCount counts identical cards among all anonymous receipts since the given time.
+func (s *Store) anonDupCount(fp string, since int64) int {
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE fp=? AND device_id LIKE 'an\_%' ESCAPE '\' AND COALESCE(NULLIF(rcv,0),ts)>=?`, fp, since).Scan(&n)
+	return n
 }
 
 func (s *Store) deviceByHash(h string) (string, bool) {
@@ -247,6 +276,7 @@ type recRow struct {
 	client                  bool
 	human                   bool   // a person (not software or the agent) gave the signal, via a feedback link
 	derived                 string // where the approach came from (own|ondorio|docs|other|"")
+	anon                    bool   // sent without a device key
 	ts                      int64  // when the attempt was recorded
 	// attributes, so one broad load can be narrowed in memory (see matchRow)
 	subtype, size, files, loc           string
@@ -258,6 +288,7 @@ type filter struct {
 	variant, task, subtype, size, files, loc string
 	stack                                    []string // a row must carry all of these tokens
 	since                                    int64
+	device                                   string // only this device's receipts (scope "me")
 	Ctx
 }
 
@@ -311,11 +342,15 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		where = append(where, "r.ts>=?")
 		args = append(args, f.since)
 	}
+	if f.device != "" {
+		where = append(where, "r.device_id=?")
+		args = append(args, f.device)
+	}
 	q := `SELECT r.device_id, r.model, COALESCE(NULLIF(r.repo_hash,''), r.device_id), r.self_outcome, r.cost_usd, r.duration_s,
 		r.approach, r.ftags, l.committed, l.ci_passed, l.pr_merged, l.survived_7d, l.rewritten, l.accepted, l.edited, l.reused,
 		COALESCE(l.client,0), COALESCE(l.human,0), r.ts, r.derived,
 		r.subtype, r.size, r.files_b, r.loc_b, r.spec, r.autonomy, r.grounding, r.audience,
-		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),'')
+		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),''), r.device_id LIKE 'an\_%' ESCAPE '\'
 		FROM receipt r LEFT JOIN receipt_latest l ON l.receipt_id=r.id WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.ts DESC LIMIT 200000`
 	rs, err := s.db.Query(q, args...)
 	if err != nil {
@@ -328,9 +363,9 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		var ap, ft, stk string
 		var c, ci, pr, sv, acc, reu sql.NullInt64
 		var rw, ed sql.NullFloat64
-		var cl, hu int
+		var cl, hu, an int
 		if err := rs.Scan(&r.dev, &r.model, &r.indep, &r.self, &r.cost, &r.dur, &ap, &ft, &c, &ci, &pr, &sv, &rw, &acc, &ed, &reu, &cl, &hu, &r.ts, &r.derived,
-			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk); err != nil {
+			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk, &an); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(ap), &r.approach)
@@ -346,7 +381,7 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		if ed.Valid {
 			r.edited = &ed.Float64
 		}
-		r.client, r.human = cl == 1, hu == 1
+		r.client, r.human, r.anon = cl == 1, hu == 1, an == 1
 		out = append(out, r)
 	}
 	return out, rs.Err()
@@ -361,15 +396,17 @@ func nbool(n sql.NullInt64) *bool {
 }
 
 type Stats struct {
-	Receipts int `json:"receipts"`
-	Devices  int `json:"devices"`
-	Verified int `json:"receipts_with_verified_outcome"`
+	Receipts  int `json:"receipts"`
+	Devices   int `json:"devices"`
+	Verified  int `json:"receipts_with_verified_outcome"`
+	Anonymous int `json:"anonymous_receipts"`
 }
 
 func (s *Store) stats() Stats {
 	var st Stats
 	s.db.QueryRow(`SELECT COUNT(*) FROM receipt`).Scan(&st.Receipts)
-	s.db.QueryRow(`SELECT COUNT(*) FROM device`).Scan(&st.Devices)
+	s.db.QueryRow(`SELECT COUNT(*) FROM device WHERE kind<>'anon'`).Scan(&st.Devices)
+	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id LIKE 'an\_%' ESCAPE '\'`).Scan(&st.Anonymous)
 	s.db.QueryRow(`SELECT COUNT(DISTINCT receipt_id) FROM outcome WHERE source='client'`).Scan(&st.Verified)
 	return st
 }
@@ -438,7 +475,7 @@ type devStat struct {
 func (s *Store) deviceStats() map[string]devStat {
 	out := map[string]devStat{}
 	rs, err := s.db.Query(`SELECT d.id, d.created, COUNT(r.id), COALESCE(SUM(r.status='quarantined'),0)
-		FROM device d LEFT JOIN receipt r ON r.device_id=d.id GROUP BY d.id`)
+		FROM device d LEFT JOIN receipt r ON r.device_id=d.id WHERE d.kind<>'anon' GROUP BY d.id`)
 	if err != nil {
 		return out
 	}

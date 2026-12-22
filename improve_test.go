@@ -520,7 +520,7 @@ func TestMCPReceiptReturnsFeedbackLink(t *testing.T) {
 	ts, _ := testServer(t, 1)
 	defer ts.Close()
 	out, _ := mcpCall(t, ts.URL, "", "ondorio_receipt", `{"task_type":"writing","model":"mm","harness":"chatgpt","self_outcome":"success","stack":["ts"]}`)
-	if out["receipt_id"] == nil || out["feedback_url"] == nil || out["device_key"] == nil {
+	if out["receipt_id"] == nil || out["feedback_url"] == nil || out["receipt_token"] == nil || out["device_key"] != nil {
 		t.Fatalf("mcp receipt: %v", out)
 	}
 	if n, _ := out["normalized"].(map[string]any); n == nil {

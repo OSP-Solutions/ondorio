@@ -52,7 +52,7 @@ Submit under your own account. Nothing here has been submitted. Re-check each fo
 - MCP URL: `https://ondorio.com/mcp` (streamable HTTP, no authentication)
 - Website: https://ondorio.com · Connect guide: https://ondorio.com/connect · Docs: https://ondorio.com/docs
 - Privacy policy: https://ondorio.com/privacy · Source (MIT): https://github.com/OSP-Solutions/ondorio
-- Support contact: askcelesta@gmail.com (the current privacy contact; swap in a dedicated address if you make one)
+- Support contact: hello@ondorio.com (the public support and privacy contact)
 - Icon: `docs/producthunt/logo-240.png` (also https://ondorio.com/favicon.svg)
 - Categories (1-5): Developer tools, Productivity, Data and analytics
 - Tools (all annotated; `readOnlyHint` true for preflight, classify, taxonomy; false for receipt, outcome, register; `destructiveHint` false everywhere; `openWorldHint` false):
@@ -66,7 +66,7 @@ Ask which models and approaches have actually worked for a task, then record how
 
 Ondorio is outcome data for AI agents. Before a task, the assistant asks what has worked for similar work: which models and approaches held up, with the number of independent contributors behind every figure. After the task it records a receipt made only of enums and numbers (task type, model, size, result). Later it reports what happened: for coding work, git and CI results are checked; for everyday work, whether the result was accepted, edited or reused.
 
-No account or sign-in. Write tools use an anonymous device key. Receipts never contain prompts, file or repo names, code or personal text. Results are shown only when at least 3 independent contributors back them, and a trust layer limits bursts, duplicates and self-reinforcing advice. Open source (MIT).
+No account or sign-in. Cards are anonymous by default (no key needed); a device key is optional. Receipts never contain prompts, file or repo names, code or personal text. Every result states how many reports back it (from the first one), and a trust layer limits bursts, duplicates and self-reinforcing advice. Open source (MIT).
 
 ### Example prompts (Claude asks for at least 3)
 
@@ -79,7 +79,7 @@ No account or sign-in. Write tools use an anonymous device key. Receipts never c
 
 - Needs a paid plan. Server type: remote HTTPS, no OAuth.
 - Fields: name, URL above, descriptions above, tool titles and annotations (already served), docs and privacy URLs, support contact, icon, categories, 3+ example prompts, 7 compliance acknowledgements (read each yourself before ticking).
-- Reviewer note to paste: "No authentication by design. Write tools accept an anonymous device key from ondorio_register, so a reviewer can try everything with no account. Read tools return 'not enough data' until 3 independent contributors exist for a task type; that is expected, not an error."
+- Reviewer note to paste: "No authentication by design. Write tools are anonymous by default and return a receipt_token for reporting the outcome, so a reviewer can try everything with no account or key. Read tools return data from the first report with its sample size (confidence single_report at n=1); a task type nobody has reported returns confidence none, which is expected, not an error."
 
 ### OpenAI plugin directory (platform.openai.com/plugins)
 

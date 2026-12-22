@@ -87,7 +87,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 {{if .Crumbs}}<p class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</p>{{end}}
 <div class="hero sm"><h1>{{.H1}}</h1>
 {{if .Intro}}<p class="lede">{{.Intro}}</p>{{end}}</div>
-{{if .ShowTable}}<p class="fresh"><span>Period: {{.Period}}</span><span>Reports: {{.Receipts}}</span>{{if .AsOf}}<span>Newest report: {{.AsOf}}</span>{{end}}<span>A model is shown once {{.MinN}} independent contributors have reported it</span>{{if .JSON}}<span>Machine-readable: <a href="{{.JSON}}">JSON</a></span>{{end}}</p>
+{{if .ShowTable}}<p class="fresh"><span>Period: {{.Period}}</span><span>Reports: {{.Receipts}}</span>{{if .AsOf}}<span>Newest report: {{.AsOf}}</span>{{end}}<span>Shown from the first report; the number of reports is listed per model</span>{{if .JSON}}<span>Machine-readable: <a href="{{.JSON}}">JSON</a></span>{{end}}</p>
 {{if .HasData}}<div class="callout"><strong>How to read this.</strong> Models are ranked by success: the share of reports whose work was used and held up. Success is a rate; with few reports it is uncertain, which the bar shows.
 <dl class="terms"><dt>Bar</dt><dd>The dot is the success rate, the shaded range its 95% interval, on a 0–100% scale. A wide range means few reports.</dd>
 <dt>Contributors</dt><dd>Unrelated people behind the figure. This is the number to trust, more than the total.</dd>
@@ -171,6 +171,9 @@ func infoFor(variant string) variantInfo {
 var reGAID = regexp.MustCompile(`^G-[A-Z0-9]{6,14}$`)
 
 func (s *Server) gaID() string {
+	if s.cfg.Private {
+		return ""
+	}
 	if reGAID.MatchString(s.cfg.GAID) {
 		return s.cfg.GAID
 	}
@@ -300,7 +303,7 @@ func (s *Server) hCell(vi variantInfo) http.HandlerFunc {
 		p := &page{Related: related, Ask: ask, AsOf: asOf,
 			Title: title + " | Ondorio", Desc: fmt.Sprintf("%s Based on %v reported receipts.", intro, smp["receipts"]),
 			Canon: s.cfg.Origin + path, JSON: path + ".json", H1: title, Intro: intro, Variant: vi.variant, Period: "90 days", Kind: kind,
-			Index: hasData, HasData: hasData, ShowTable: true, Receipts: smp["receipts"], MinN: s.cfg.MinN, Crumbs: crumbs, Groups: groups,
+			Index: hasData && toInt(smp["receipts"]) >= s.cfg.IndexMinN, HasData: hasData, ShowTable: true, Receipts: smp["receipts"], MinN: s.cfg.MinN, Crumbs: crumbs, Groups: groups,
 			Models: models, Approaches: m["approaches"].([]TagRow), Pitfalls: m["pitfalls"].([]TagRow),
 		}
 		p.LD = ldJSON(map[string]any{"@context": "https://schema.org", "@graph": []any{breadcrumbLD(s.cfg.Origin, crumbs),
@@ -350,7 +353,7 @@ func (s *Server) hSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	o := s.cfg.Origin
 	urls := []u{{o + "/", lm}}
-	for _, p := range []string{"/start", "/connect", "/state", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/trust", "/taxonomy", "/privacy", "/terms", "/llms.txt", "/llms-full.txt", "/design.md"} {
+	for _, p := range []string{"/start", "/connect", "/state", "/try", "/code-mode", "/normal-mode", "/docs", "/agents", "/self-host", "/trust", "/taxonomy", "/privacy", "/terms", "/llms.txt", "/llms-full.txt", "/design.md"} {
 		urls = append(urls, u{o + p, ""})
 	}
 	tasks, subs := s.publishedCells()
@@ -491,10 +494,10 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("GET /index.md", hMarkdown(site))
 	mux.HandleFunc("GET /code-mode", s.limit(s.pages, s.hPage(site, "code-mode.html")))
 	mux.HandleFunc("GET /normal-mode", s.limit(s.pages, s.hPage(site, "normal-mode.html")))
-	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect", "me"} {
+	for _, p := range []string{"privacy", "terms", "docs", "agents", "trust", "start", "try", "connect", "me", "self-host"} {
 		mux.HandleFunc("GET /"+p, s.limit(s.pages, s.hPage(site, p+".html")))
 	}
-	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/terms.html", "/start.html", "/try.html", "/connect.html", "/me.html", "/index.html"} { // one canonical URL per page
+	for _, old := range []string{"/code-mode.html", "/normal-mode.html", "/docs.html", "/agents.html", "/trust.html", "/privacy.html", "/terms.html", "/start.html", "/try.html", "/connect.html", "/me.html", "/self-host.html", "/index.html"} { // one canonical URL per page
 		to := strings.TrimSuffix(old, ".html")
 		if old == "/index.html" {
 			to = "/"
@@ -525,12 +528,17 @@ func (s *Server) routes(site fs.FS) http.Handler {
 
 func (s *Server) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := s.origin(); o != publicOrigin && !strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/mcp" { // a self-hosted server speaks its own address in pages, sitemaps and cards
+			ow := &originWriter{ResponseWriter: w, from: publicOrigin, to: o}
+			defer ow.finish()
+			w = ow
+		}
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Strict-Transport-Security", "max-age=31536000") // no includeSubDomains: the host is shared with other sites
 		h.Set("Content-Security-Policy", s.csp())
-		link := `<https://ondorio.com/mcp>; rel="mcp"`
+		link := `<` + s.origin() + `/mcp>; rel="mcp"`
 		if r.URL.Path == "/" {
 			link += `, </index.md>; rel="alternate"; type="text/markdown"`
 		}
@@ -581,7 +589,7 @@ func hAgentCard(w http.ResponseWriter, r *http.Request) {
 // publishedCells lists the cells whose public page actually renders: the category has enough independent contributors AND at least
 // one model clears the minimum (the same test hCell applies), so the sitemap and /state never promise a page that returns 404.
 func (s *Server) publishedCells() (tasks, subs []catCount) {
-	ct, cs := s.st.categories(s.cfg.MinN)
+	ct, cs := s.st.categories(s.cfg.IndexMinN)
 	has := func(c catCount) bool {
 		v, e := s.doLeaderboard(lbQuery{Variant: c.Variant, Task: c.Task, Subtype: c.Subtype, Period: "90d"})
 		if e != nil {
@@ -602,4 +610,58 @@ func (s *Server) publishedCells() (tasks, subs []catCount) {
 		}
 	}
 	return
+}
+
+func toInt(v any) int {
+	switch x := v.(type) {
+	case int:
+		return x
+	case float64:
+		return int(x)
+	}
+	return 0
+}
+
+const publicOrigin = "https://ondorio.com"
+
+// originWriter rewrites the public origin to the server's own in text responses (HTML, text, JSON, XML). API responses are excluded:
+// they are signed, and their bodies are never rewritten.
+type originWriter struct {
+	http.ResponseWriter
+	from, to string
+	buf      bytes.Buffer
+	code     int
+	text     bool
+	decided  bool
+}
+
+func (o *originWriter) decide(code int) {
+	if o.decided {
+		return
+	}
+	o.decided, o.code = true, code
+	ct := o.Header().Get("Content-Type")
+	o.text = strings.HasPrefix(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "xml")
+	if o.text {
+		o.Header().Del("Content-Length")
+	} else {
+		o.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (o *originWriter) WriteHeader(code int) { o.decide(code) }
+
+func (o *originWriter) Write(b []byte) (int, error) {
+	o.decide(http.StatusOK)
+	if o.text {
+		return o.buf.Write(b)
+	}
+	return o.ResponseWriter.Write(b)
+}
+
+func (o *originWriter) finish() {
+	if o.decided && o.text {
+		o.ResponseWriter.WriteHeader(o.code)
+		o.ResponseWriter.Write(bytes.ReplaceAll(o.buf.Bytes(), []byte(o.from), []byte(o.to)))
+	}
 }

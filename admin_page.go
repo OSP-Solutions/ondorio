@@ -182,7 +182,7 @@ function fail(e, my){ if(e.auth) return login(); if(my !== seq) return; content.
   content.replaceChildren(h("div", { class: "banner", role: "alert" }, "Could not load: " + e.message, h("button", { onclick: () => render() }, "Retry"))); }
 
 // ---------- shared pieces ----------
-function minN(p){ return p.min_n || 3; }
+function minN(p){ return p.index_min_n || 3; }
 const RANGE_NAME = { "1h": "last hour", "6h": "last 6 hours", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "all time" };
 const rangeName = () => RANGE_NAME[st.range] || st.range;
 const sum = (rows, f) => (rows || []).reduce((n, r) => n + (+r[f] || 0), 0);
@@ -190,7 +190,7 @@ const dur = m => m == null ? "-" : m < 90 ? Math.round(m) + " min" : m < 2880 ? 
 // receipts per bucket (5 minutes, hours or days, whichever the range needs), following the mode filter
 function receiptSeries(p){ const by = {}; for(const r of p.timeline || []){ if(st.variant && r.variant !== st.variant) continue; const o = by[r.t] = by[r.t] || { t: r.t, receipts: 0, code: 0, normal: 0 }; o.receipts += r.receipts; o[r.variant] = (o[r.variant] || 0) + r.receipts; } return Object.values(by); }
 // preflight answers by confidence: "none" is the empty answer the product exists to remove
-function answersOf(t){ const a = {}; for(const r of t.answers || []) a[r.confidence] = r.answers; for(const k of ["none", "low", "medium", "high"]) a[k] = a[k] || 0; a.total = a.none + a.low + a.medium + a.high; a.withData = a.total - a.none; return a; }
+function answersOf(t){ const a = {}; for(const r of t.answers || []) a[r.confidence] = r.answers; for(const k of ["none", "single_report", "low", "medium", "high"]) a[k] = a[k] || 0; a.total = a.none + a.single_report + a.low + a.medium + a.high; a.withData = a.total - a.none; return a; }
 function bars(rows){ const max = Math.max(1, ...rows.map(r => r[1])); return h("div", { class: "funnel" }, rows.map(r => h("div", { class: "fr" }, h("div", {}, r[0]), h("div", { class: "bar2", title: r[2] || "" }, h("i", { css: { width: Math.max(r[1] ? 2 : 0, Math.round(r[1] * 100 / max)) + "%" } })), h("div", { class: "c" }, num(r[1]), r[2] ? h("small", {}, r[2]) : null)))); }
 // traffic for the window just before this one, for "vs prior" figures (only ranges the 90-day retention fully covers)
 async function priorTraffic(t){ if(!["1h", "6h", "24h", "7d", "30d"].includes(st.range)) return null;
@@ -206,10 +206,10 @@ const modeTable = p => table([{ l: "Mode", r: r => modeName(r.variant) }, { l: "
   { l: "Outcome rate", n: 1, r: r => ratio(r.with_outcome, r.receipts) }, { l: "Self success", n: 1, r: r => r.known ? ratio(r.success_n, r.known) + " of " + num(r.known) : "-" },
   { l: "Tokens sent", n: 1, r: r => r.dq ? ratio(r.dq.with_tokens, r.dq.receipts) : "-" }, { l: "Duration sent", n: 1, r: r => r.dq ? ratio(r.dq.with_duration, r.dq.receipts) : "-" }, { l: "Subtype sent", n: 1, r: r => r.dq ? ratio(r.dq.with_subtype, r.dq.receipts) : "-" }], modeRows(p), "No receipts in this range.");
 function readiness(p, limit){ const need = minN(p);
-  const rows = p.by_class.filter(r => r.task_type).map(r => ({ ...r, left: Math.max(0, need - r.devices) }));
+  const rows = p.by_class.filter(r => r.task_type).map(r => ({ ...r, left: Math.max(0, need - r.receipts) }));
   const pub = rows.filter(r => !r.left).length, soon = rows.filter(r => r.left).sort((a, b) => a.left - b.left || b.receipts - a.receipts).slice(0, limit || 8);
-  return card("Closest to a public result", h("div", { class: "note" }, num(pub) + " of " + num(rows.length) + " task classes in this range have " + need + "+ devices. A result needs " + need + " independent contributors on one model."),
-    table([{ l: "Mode", r: r => modeName(r.variant) }, { l: "Task", f: "task_type" }, { l: "Subtype", f: "subtype", k: 1 }, { l: "Devices", f: "devices", n: 1 }, { l: "Progress", r: r => h("div", { class: "meter", title: r.devices + " of " + need }, h("i", { css: { width: Math.min(100, Math.round(r.devices * 100 / need)) + "%" } })) }, { l: "Needs", n: 1, r: r => "+" + r.left }], soon, "Nothing waiting in this range: every class is published or there is no data yet.")); }
+  return card("Closest to a public result", h("div", { class: "note" }, num(pub) + " of " + num(rows.length) + " task classes in this range have " + need + "+ reports. Answers exist from the first report; a result page is indexed by search engines and listed in the sitemap at " + need + " reports."),
+    table([{ l: "Mode", r: r => modeName(r.variant) }, { l: "Task", f: "task_type" }, { l: "Subtype", f: "subtype", k: 1 }, { l: "Reports", f: "receipts", n: 1 }, { l: "Progress", r: r => h("div", { class: "meter", title: r.receipts + " of " + need }, h("i", { css: { width: Math.min(100, Math.round(r.receipts * 100 / need)) + "%" } })) }, { l: "Needs", n: 1, r: r => "+" + r.left }], soon, "Nothing waiting in this range: every class is published or there is no data yet.")); }
 function funnel(t, p){ const route = needle => { const r = (t.by_route || []).find(x => x.key.includes(needle)); return r ? r.requests : 0; };
   const steps = [["Unique visitors", t.totals.unique_clients, "hashed clients"], ["MCP calls", route("/mcp"), "all tools together"], ["Classify (REST)", route("/v1/classify"), ""], ["Preflight (REST)", route("/v1/preflight"), ""],
     ["Receipts", p.totals.accepted, "all sources, by work date"], ["Outcomes", p.totals.outcomes, "all sources"]];
@@ -229,7 +229,7 @@ function attention(t, p){ const m = t.totals.metrics, pt = p.totals, need = minN
   const tot = pt.accepted + pt.quarantined; if(tot >= 20 && pt.quarantined * 100 / tot > 10) items.push({ lvl: "warn", text: ratio(pt.quarantined, tot) + " of receipts are quarantined (" + num(pt.quarantined) + ")", to: { tab: "results" } });
   if(a.total >= 10 && a.none * 100 / a.total > 50) items.push({ lvl: "warn", text: ratio(a.none, a.total) + " of preflight answers had no data (" + num(a.none) + " of " + num(a.total) + "): more receipts is the fix", to: { tab: "agents" } });
   if(p.backlog && p.backlog.over_7d > 0) items.push({ lvl: "warn", text: num(p.backlog.over_7d) + " live receipts are over a week old with no outcome", to: { tab: "results" } });
-  const one = p.by_class.filter(r => r.task_type && need - r.devices === 1).length; if(one) items.push({ lvl: "warn", text: num(one) + " task " + (one === 1 ? "class is" : "classes are") + " one contributor from publishing", to: { tab: "results" } });
+  const one = p.by_class.filter(r => r.task_type && need - r.receipts === 1).length; if(one) items.push({ lvl: "warn", text: num(one) + " task " + (one === 1 ? "class is" : "classes are") + " one report from being indexed", to: { tab: "results" } });
   if(!items.length) return h("section", { class: "attn ok", "aria-label": "Needs attention" }, h("h2", {}, "Needs attention"), h("div", { class: "note" }, "Nothing needs attention in this range."));
   return h("section", { class: "attn", "aria-label": "Needs attention" }, h("h2", {}, "Needs attention"), h("ul", {}, items.map(i => h("li", {}, h("span", { class: "tag " + i.lvl }, i.lvl === "bad" ? "Problem" : "Check"),
     h("a", { href: urlFor(i.to), onclick: e => { e.preventDefault(); Object.assign(st, i.to); render(); } }, i.text))))); }
@@ -285,16 +285,18 @@ async function renderResults(my){ let d;
   try { d = await api("/admin/api/product", productQuery()); } catch(e){ return fail(e, my); }
   const t = d.totals, bl = d.backlog || { by_variant: [] }, pub = d.published || {}, fb = d.feedback || {}, os = d.outcome_signals || [];
   const verified = sum(os.filter(r => r.source === "client"), "outcomes"), allOut = sum(os, "outcomes");
-  const pubTag = r => r.devices >= d.min_n ? h("a", { href: (r.variant === "normal" ? "/normal/" : "/code/") + r.task_type + (r.subtype && r.subtype !== "other" ? "/" + r.subtype : ""), target: "_blank", rel: "noopener", title: "Open the public page" }, h("span", { class: "tag good" }, "published")) : h("span", { class: "tag warn" }, "needs " + (d.min_n - r.devices) + " more");
+  const pubTag = r => r.receipts >= d.index_min_n ? h("a", { href: (r.variant === "normal" ? "/normal/" : "/code/") + r.task_type + (r.subtype && r.subtype !== "other" ? "/" + r.subtype : ""), target: "_blank", rel: "noopener", title: "Open the public page" }, h("span", { class: "tag good" }, "published")) : h("span", { class: "tag warn" }, "needs " + (d.index_min_n - r.receipts) + " more");
   const simple = (title, rows, label, f) => rows && rows.length ? card(title, table([{ l: label, f: f, k: 1 }, { l: "Receipts", f: "receipts", n: 1 }], rows, "No data.")) : null;
   const dist = d.distributions, codeKeys = ["size", "spec", "autonomy", "files_b", "loc_b"], normalKeys = ["size", "spec", "autonomy", "grounding", "audience", "io_in", "io_out"];
   const keys = st.variant === "code" ? codeKeys : st.variant === "normal" ? normalKeys : [...new Set([...codeKeys, ...normalKeys])];
-  paint(my, rangeName() + (d.variant ? " - " + modeName(d.variant) : "") + " - includes data below the publication threshold (min " + d.min_n + "). " + d.notes.dates,
+  paint(my, rangeName() + (d.variant ? " - " + modeName(d.variant) : "") + " - includes data below the indexing threshold (" + d.index_min_n + " reports). " + d.notes.dates,
     sec("Publication", "what the public site can show"),
     h("div", { class: "grid kpis" },
       kp("Public results", num((pub.task_pages || 0) + (pub.subtype_pages || 0)), num(pub.task_pages || 0) + " task pages - " + num(pub.subtype_pages || 0) + " subtype pages"),
-      kp("Stack pairs ready", num(pub.stack_pairs || 0), "task and stack with " + d.min_n + "+ contributors"),
+      kp("Stack pairs ready", num(pub.stack_pairs || 0), "task and stack with " + d.index_min_n + "+ reports"),
       kp("Receipts", num(t.accepted), num(t.quarantined) + " quarantined", delta(t.accepted, d.previous && d.previous.accepted)),
+      kp("Anonymous cards", (d.identity ? ratio(d.identity.anonymous, d.identity.anonymous + d.identity.device) : "-"), num(d.identity ? d.identity.anonymous : 0) + " anonymous, " + num(d.identity ? d.identity.device : 0) + " with a device key"),
+      kp("Optional keys", num(d.identity ? d.identity.keys_with_cards : 0), num(d.identity ? d.identity.keys : 0) + " created in all, with 2+ cards: " + num(d.identity ? d.identity.keys_active : 0)),
       kp("Outcome rate", ratio(t.receipts_with_outcome, t.receipts), num(t.receipts_with_outcome) + " receipts settled", delta(t.receipts_with_outcome, d.previous && d.previous.receipts_with_outcome)),
       kp("Verified outcomes", allOut ? ratio(verified, allOut) : "-", num(verified) + " of " + num(allOut) + " came from git or CI"),
       kp("Waiting for an outcome", num(bl.total || 0), num(bl.over_7d || 0) + " older than a week")),
@@ -333,7 +335,7 @@ async function renderAgents(my){ let t;
       kp("Agent-client requests", num(m.agent_clients), m.requests ? ratio(m.agent_clients, m.requests) + " of all requests" : "-"),
       kp("Rate-limited", num(m.rate_limited), m.requests ? ratio(m.rate_limited, m.requests) + " of requests" : "-")),
     sec("What agents get back", "preflight answers by confidence"), h("div", { class: "grid two" },
-      card("Answer quality", bars([["No data", a.none, "empty answer"], ["Low", a.low, "under 10 contributors"], ["Medium", a.medium, "10+ contributors"], ["High", a.high, "30+ and mostly verified"]]), h("div", { class: "note" }, "Over HTTP and MCP, counted as served (a cached answer counts each time). The share with data is the product promise.")),
+      card("Answer quality", bars([["No data", a.none, "empty answer"], ["Single report", a.single_report, "one report behind it"], ["Low", a.low, "2 to 9 reports"], ["Medium", a.medium, "10+ reports"], ["High", a.high, "30+ and mostly verified"]]), h("div", { class: "note" }, "Over HTTP and MCP, counted as served (a cached answer counts each time). The share with data is the product promise.")),
       card("New capabilities in use", table([{ l: "Capability", f: "0", r: r => r[0] }, { l: "Calls", n: 1, v: r => r[1], r: r => num(r[1]) }, { l: "Where", r: r => r[2] }], features, "No data.")))
     , sec("MCP"), mcpCard(t),
     sec("HTTP API", "routes under /v1 and /mcp"), card(null, table([{ l: "Route", f: "key", k: 1 }, ...outCols], apiRoutes, "No API traffic in this window.")),

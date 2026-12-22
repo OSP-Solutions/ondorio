@@ -47,14 +47,14 @@ func (s *Server) newFeedbackURL(receiptID string) string {
 
 // receiptExtra is the body of a receipt response shared by REST and MCP.
 func (s *Server) receiptExtra(id string, c *Card) map[string]any {
-	x := map[string]any{"receipt_id": id, "next": "Keep receipt_id. When you learn how it turned out, POST /v1/outcomes (tool ondorio_outcome) with what you observed."}
+	x := map[string]any{"receipt_id": id, "outcome_reporting": "optional; ondorio_outcome (POST /v1/outcomes) accepts observed results for this receipt_id"}
 	if len(c.stackNorm) > 0 {
 		x["normalized"] = map[string]any{"stack": c.stackNorm}
 	}
 	if c.Variant == variantGeneral {
 		if u := s.newFeedbackURL(id); u != "" {
 			x["feedback_url"] = u
-			x["feedback_note"] = "Optional: if the user is still here, share this link so they can say whether the output was useful and how much they changed. It works for 7 days, only for this receipt, and asks for no text."
+			x["feedback_note"] = "Optional link the user can open within 7 days to rate this output. It works only for this receipt and asks for no text."
 		}
 	}
 	return x

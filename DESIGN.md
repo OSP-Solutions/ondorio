@@ -272,3 +272,12 @@ Everything works as plain HTTP or a **remote MCP server** (`POST https://ondorio
 - **Classifier:** `POST /v1/classify` scores a one-sentence description against a keyword lexicon (deterministic, no model, nothing stored) and returns the class plus `preflight_params`. The installed client additionally measures code scope from `git diff`.
 - **Done since:** consent-gated GA4, Phase 2 trust work, content pages (/docs, /agents, /trust, /taxonomy), removal of empty leaderboards (result pages 404 until a cell has data), npm client 0.2.0 prepared.
 - **Not built:** proof-of-work for device creation, server-side verification of client claims, monetization.
+
+## 18. v0.7: anonymous by default, answers from n=1, self-host, scope me (2026-12-22)
+
+- **Identity:** cards are anonymous by default (one-off identity per card, `receipt_token` for a later outcome). A persistent device key is optional and user-created. See docs/identity.md.
+- **Thresholds:** `ONDORIO_MIN_N` defaults to 1. Every answer states `n`, `n_anonymous`, `n_independent`, a confidence label (`single_report` / `low` / `medium` / `high`) and an `evidence` object. Result pages are indexed from `ONDORIO_INDEX_MIN_N` (3) reports. This supersedes the 3-independent-contributor rule in sections 5, 8 and 15.
+- **Weight:** anonymous cards use a fixed 0.3 multiplier, never count as independent, and carry no shared contributor cap; limits are per hashed address bucket (live 120/h, imports 1000/day, separate), plus a global duplicate allowance.
+- **Scope:** `scope=me` answers only from the caller's own receipts (needs a device key).
+- **Self-host:** `docker compose up --build -d` from a clone; the client's `api` setting selects the server. No telemetry, no upstream sync, no published image.
+- **Plugin:** unchanged consent model; see docs/policy-checklist.md.

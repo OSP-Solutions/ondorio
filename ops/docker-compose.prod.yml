@@ -1,4 +1,4 @@
-# Shared-host production (askcelesta's Caddy fronts this). See DEPLOY.md. Publishes NO ports.
+# Shared-host production (askcelesta's Caddy fronts this). See ops/DEPLOY.md. Publishes NO ports.
 name: ondorio
 services:
   ondorio:
@@ -7,7 +7,8 @@ services:
     environment:
       ONDORIO_ORIGIN: https://ondorio.com
       ONDORIO_TRUST_PROXY: "true"
-      ONDORIO_MIN_N: "3"
+      ONDORIO_MIN_N: "1"
+      ONDORIO_INDEX_MIN_N: "3"
       ONDORIO_ADMIN_TOKEN: ${ONDORIO_ADMIN_TOKEN:-}   # from .env on the server; /admin is 404 when empty
       ONDORIO_GSC_TOKEN: ${ONDORIO_GSC_TOKEN:-}
       ONDORIO_GA_ID: ${ONDORIO_GA_ID:-}

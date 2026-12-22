@@ -36,7 +36,7 @@ func TestContactAndRegisterHint(t *testing.T) {
 		t.Fatalf("/contact: %v %v", err, resp)
 	}
 	code, dev := post(t, ts.URL+"/v1/devices", "", "")
-	if code != 201 || !strings.Contains(fmt.Sprint(dev), "Send your first receipt") {
+	if code != 201 || !strings.Contains(fmt.Sprint(dev), "/start") || strings.Contains(fmt.Sprint(dev), "Store the key") {
 		t.Fatalf("register hint missing: %d %v", code, dev)
 	}
 }
@@ -76,7 +76,7 @@ func TestSitemapAndStateOnlyListRenderablePages(t *testing.T) {
 	}
 }
 
-func TestMCPReceiptWithoutKeyAutoRegisters(t *testing.T) {
+func TestMCPReceiptWithoutKeyIsAnonymous(t *testing.T) {
 	ts, s := testServer(t, 3)
 	defer ts.Close()
 	devices := func() int { var n int; s.st.db.QueryRow(`SELECT COUNT(*) FROM device`).Scan(&n); return n }
@@ -93,28 +93,46 @@ func TestMCPReceiptWithoutKeyAutoRegisters(t *testing.T) {
 		t.Fatalf("invalid card: %v devices=%d", r, devices())
 	}
 	r := rcpt(`{"task_type":"bugfix","model":"model-a","harness":"mcp-client","self_outcome":"success"}`)
-	if r["_isError"] == true || devices() != 1 {
-		t.Fatalf("keyless receipt: %v devices=%d", r, devices())
+	if r["_isError"] == true || r["identity"] != "anonymous" || r["device_key"] != nil || r["device_note"] != nil {
+		t.Fatalf("keyless receipt should be anonymous and return no key: %v", r)
 	}
-	key, _ := r["device_key"].(string)
-	if !strings.HasPrefix(key, "odk_") || r["receipt_id"] == nil || r["device_note"] == nil {
-		t.Fatalf("response should carry device_key, device_note and receipt_id: %v", r)
+	tok, _ := r["receipt_token"].(string)
+	id, _ := r["receipt_id"].(string)
+	if !strings.HasPrefix(tok, "ort_") || id == "" {
+		t.Fatalf("response should carry receipt_id and receipt_token: %v", r)
 	}
-	// reusing the returned key makes no new device
-	r2 := rcpt(`{"task_type":"bugfix","model":"model-a","harness":"mcp-client","self_outcome":"success","device_key":"` + key + `"}`)
-	if r2["_isError"] == true || devices() != 1 {
-		t.Fatalf("keyed receipt: %v devices=%d", r2, devices())
+	// the token reports the outcome; a wrong token or no credential is refused
+	out := func(args string) map[string]any {
+		_, m := post(t, ts.URL+"/mcp", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ondorio_outcome","arguments":`+args+`}}`)
+		res := m["result"].(map[string]any)
+		var o map[string]any
+		json.Unmarshal([]byte(res["content"].([]any)[0].(map[string]any)["text"].(string)), &o)
+		o["_isError"] = res["isError"]
+		return o
 	}
-	// the per-IP new-device limit (burst 5) still applies
-	s.newDv = newLimiter(10.0/3600, 5)
+	if o := out(`{"receipt_id":"` + id + `","receipt_token":"` + tok + `","committed":true}`); o["_isError"] == true {
+		t.Fatalf("outcome by token: %v", o)
+	}
+	if o := out(`{"receipt_id":"` + id + `","receipt_token":"ort_wrongwrongwrongwrong","committed":true}`); o["_isError"] != true {
+		t.Fatalf("wrong token must be refused: %v", o)
+	}
+	if o := out(`{"receipt_id":"` + id + `","committed":true}`); o["_isError"] != true {
+		t.Fatalf("no credential must be refused: %v", o)
+	}
+	// a keyed receipt still works, and the anonymous limiter is per address
+	key := register(t, ts.URL)
+	if r2 := rcpt(`{"task_type":"bugfix","model":"model-a","harness":"mcp-client","self_outcome":"success","device_key":"` + key + `"}`); r2["_isError"] == true || r2["identity"] != nil {
+		t.Fatalf("keyed receipt: %v", r2)
+	}
+	s.anonLive = newLimiter(1.0/3600, 3)
 	made := 0
 	for i := 0; i < 8; i++ {
 		if r := rcpt(`{"task_type":"bugfix","model":"model-b","harness":"mcp-client","self_outcome":"success"}`); r["_isError"] != true {
 			made++
 		}
 	}
-	if made > 5 {
-		t.Fatalf("auto-register ignored the per-IP device limit: %d", made)
+	if made != 3 {
+		t.Fatalf("anonymous limiter: %d accepted", made)
 	}
 }
 
@@ -208,15 +226,18 @@ func TestMCPProbesInstructionsAndReceiptTemplate(t *testing.T) {
 	m := rpc(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ondorio_preflight","arguments":{"task_type":"bugfix","stack":["go"]}}}`)
 	var out map[string]any
 	json.Unmarshal([]byte(m["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)), &out)
-	tpl, _ := out["receipt_template"].(map[string]any)
-	args, _ := tpl["arguments"].(map[string]any)
-	if tpl["tool"] != "ondorio_receipt" || args["task_type"] != "bugfix" || args["variant"] != "code" {
-		t.Fatalf("receipt_template: %v", out["receipt_template"])
+	if out["receipt_template"] != nil {
+		t.Fatalf("the MCP preflight must not return a receipt template: %v", out["receipt_template"])
 	}
-	// REST preflight carries it too
+	// REST returns it only on request
 	_, r := call(t, "GET", ts.URL+"/v1/preflight?task_type=bugfix", "", "")
-	if r["receipt_template"] == nil {
-		t.Error("REST preflight missing receipt_template")
+	if r["receipt_template"] != nil {
+		t.Error("REST preflight returned receipt_template without ?template=1")
+	}
+	_, r = call(t, "GET", ts.URL+"/v1/preflight?task_type=bugfix&template=1", "", "")
+	tpl, _ := r["receipt_template"].(map[string]any)
+	if args, _ := tpl["arguments"].(map[string]any); tpl["tool"] != "ondorio_receipt" || args["task_type"] != "bugfix" || args["variant"] != "code" {
+		t.Fatalf("receipt_template: %v", r["receipt_template"])
 	}
 	s.rec.flush()
 	var n int
@@ -310,7 +331,7 @@ func TestStateLeadsWithWeightedCountsAndShowsProgress(t *testing.T) {
 	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success"}`)
 	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"refactor","model":"model-a","harness":"h-one","self_outcome":"unknown"}`)
 	_, body, _ := get(t, ts.URL+"/state", googlebot)
-	if !strings.Contains(body, "1 receipts carry weight today") || !strings.Contains(body, "out of 2 recorded") || !strings.Contains(body, "1 of 3 contributors") {
+	if !strings.Contains(body, "1 receipts carry weight today") || !strings.Contains(body, "out of 2 recorded") || !strings.Contains(body, "1 of 3 reports") {
 		t.Fatalf("state page: %s", body[strings.Index(body, "<h1"):min(len(body), strings.Index(body, "<h1")+1500)])
 	}
 }
@@ -338,7 +359,7 @@ func TestStatePageTilesProgressAndWeeklyChart(t *testing.T) {
 	key := register(t, ts.URL)
 	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success"}`)
 	_, body, _ := get(t, ts.URL+"/state", googlebot)
-	for _, want := range []string{`<ul class="tiles">`, "Carrying weight", "Task types with results", `<progress max="3" value="1">`, "1 of 3 contributors",
+	for _, want := range []string{`<ul class="tiles">`, "Carrying weight", "Task types with results", `<progress max="3" value="1">`, "1 of 3 reports",
 		`href="/try?variant=code&amp;task=bugfix"`, "Receipts per week", `class="wk"`, "View as table", "1 receipts in the last 12 weeks"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("state page missing %q", want)

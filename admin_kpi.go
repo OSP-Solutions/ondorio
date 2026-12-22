@@ -51,14 +51,14 @@ func (s *Server) growth(since, size int64) map[string]any {
 	now := time.Now().Unix()
 	live := "r.status='ok' AND r.imported=0"
 	active := func(d int64) int64 {
-		return s.scalar(`SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE `+live+` AND COALESCE(NULLIF(r.rcv,0),r.ts) >= ?`, now-d*86400)
+		return s.scalar(`SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE `+live+` AND r.device_id NOT LIKE 'an\_%' ESCAPE '\' AND COALESCE(NULLIF(r.rcv,0),r.ts) >= ?`, now-d*86400)
 	}
-	newDev := s.scalar(`SELECT COUNT(*) FROM device WHERE created >= ?`, since)
-	activated := s.scalar(`SELECT COUNT(*) FROM device d WHERE d.created >= ? AND EXISTS(SELECT 1 FROM receipt r WHERE r.device_id=d.id AND `+live+`)`, since)
+	newDev := s.scalar(`SELECT COUNT(*) FROM device WHERE kind<>'anon' AND created >= ?`, since)
+	activated := s.scalar(`SELECT COUNT(*) FROM device d WHERE d.kind<>'anon' AND d.created >= ? AND EXISTS(SELECT 1 FROM receipt r WHERE r.device_id=d.id AND `+live+`)`, since)
 	returning := s.scalar(`SELECT COUNT(*) FROM (SELECT r.device_id FROM receipt r WHERE ` + live + ` GROUP BY r.device_id HAVING COUNT(DISTINCT date(r.ts,'unixepoch'))>=2)`)
-	everSent := s.scalar(`SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE ` + live)
+	everSent := s.scalar(`SELECT COUNT(DISTINCT r.device_id) FROM receipt r WHERE r.device_id NOT LIKE 'an\_%' ESCAPE '\' AND ` + live)
 	var mins []float64
-	for _, r := range s.qrows(`SELECT d.created AS c, MIN(COALESCE(NULLIF(r.rcv,0),r.ts)) AS f FROM device d JOIN receipt r ON r.device_id=d.id AND `+live+` WHERE d.created >= ? GROUP BY d.id`, since) {
+	for _, r := range s.qrows(`SELECT d.created AS c, MIN(COALESCE(NULLIF(r.rcv,0),r.ts)) AS f FROM device d JOIN receipt r ON r.device_id=d.id AND `+live+` WHERE d.kind<>'anon' AND d.created >= ? GROUP BY d.id`, since) {
 		c, f := r["c"].(int64), r["f"].(int64)
 		if f >= c {
 			mins = append(mins, float64(f-c)/60)
@@ -68,7 +68,7 @@ func (s *Server) growth(since, size int64) map[string]any {
 	if len(mins) > 0 {
 		ttfr = int64(median(mins))
 	}
-	series := s.qrows(`SELECT (created/?)*? AS b, COUNT(*) AS devices FROM device WHERE created >= ? GROUP BY 1 ORDER BY 1`, size, size, since)
+	series := s.qrows(`SELECT (created/?)*? AS b, COUNT(*) AS devices FROM device WHERE kind<>'anon' AND created >= ? GROUP BY 1 ORDER BY 1`, size, size, since)
 	for _, r := range series {
 		if b, ok := r["b"].(int64); ok {
 			r["t"] = bucketLabel(b, size)
@@ -120,7 +120,7 @@ func (s *Server) feedback(since int64) map[string]any {
 // published counts what the public site shows: task and subtype pages with a real result, and task/stack pairs with enough contributors.
 func (s *Server) published() map[string]any {
 	tasks, subs := s.publishedCells()
-	return map[string]any{"task_pages": len(tasks), "subtype_pages": len(subs), "stack_pairs": len(s.st.combos(s.cfg.MinN))}
+	return map[string]any{"task_pages": len(tasks), "subtype_pages": len(subs), "stack_pairs": len(s.st.combos(s.cfg.IndexMinN))}
 }
 
 // answerConfidence extracts the confidence of a preflight answer (none, low, medium or high); "" for anything else.
@@ -128,7 +128,7 @@ func answerConfidence(v any) string {
 	m, _ := v.(map[string]any)
 	c, _ := m["confidence"].(string)
 	switch c {
-	case "none", "low", "medium", "high":
+	case "none", "single_report", "low", "medium", "high":
 		return c
 	}
 	return ""
@@ -157,7 +157,7 @@ func (s *Server) answerQuality(w window) []map[string]any {
 		rs.Close()
 	}
 	out := []map[string]any{}
-	for _, c := range []string{"none", "low", "medium", "high"} {
+	for _, c := range []string{"none", "single_report", "low", "medium", "high"} {
 		out = append(out, map[string]any{"confidence": c, "answers": got[c]})
 	}
 	return out

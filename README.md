@@ -4,6 +4,13 @@ Real-world outcome data for AI agents, for coding and everyday work: **preflight
 
 Domain: ondorio.com · Server: Go + SQLite (17 MB image) · Client: zero-dependency Node (`client/`) · Site: `site/` (embedded in the server binary).
 
+## Identity, scope and your own server
+- **Anonymous by default.** A card sent without a key gets a one-off identity and a `receipt_token` for reporting its outcome later. Nothing links it to you or to your other cards. Anonymous cards count toward every sample size at a fixed low weight, never as independent contributors.
+- **Optional device key.** `npx ondorio key setup` creates one so your cards are grouped and you can see your own history (`npx ondorio me`). Never created for you.
+- **Only my data.** `npx ondorio config set scope me` (needs a key) answers from your own receipts only.
+- **Your own server.** The public server is the default. To run your own: `git clone`, `docker compose up --build -d`, then `npx ondorio config set api http://localhost:8080`. Guide: [docs/self-hosting.md](docs/self-hosting.md). Details of the identity model: [docs/identity.md](docs/identity.md).
+- Questions, privacy and removal requests: hello@ondorio.com
+
 ## Use it
 - **Installed:** `npx ondorio init --hooks` (recommended for Claude Code; plain `init` for other agents; reverse with `npx ondorio uninstall`). `npx ondorio me` shows what happened to your own receipts.
 - **Connect an assistant:** one URL, no sign-in, `https://ondorio.com/mcp`; per-client steps at https://ondorio.com/connect (Claude, ChatGPT workspaces, Claude Code plugin, VS Code, Cursor, Codex, Zed, Cline)
@@ -13,9 +20,9 @@ Domain: ondorio.com · Server: Go + SQLite (17 MB image) · Client: zero-depende
 ## Run the server
 ```bash
 docker build -t ondorio .
-docker run -p 8080:8080 -v ondorio-data:/data -e ONDORIO_MIN_N=1 -e ONDORIO_ORIGIN=http://localhost:8080 ondorio
+docker run -p 8080:8080 -v ondorio-data:/data -e ONDORIO_ORIGIN=http://localhost:8080 ondorio
 ```
-Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independent contributors before data is shown, default 3) `ONDORIO_CACHE_SECS` `ONDORIO_TRUST_PROXY` `ONDORIO_ADMIN_TOKEN` (enables `/admin`; unset = 404) `ONDORIO_TRAFFIC_DAYS` (traffic retention, default 90) `ONDORIO_GSC_TOKEN` (Search Console meta tag) `ONDORIO_GSC_FILE` (Search Console HTML-file verification name).
+Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (reports an answer needs, default 1: answers show from the first report with the sample size) `ONDORIO_INDEX_MIN_N` (reports before a result page is indexed and listed in the sitemap, default 3) `ONDORIO_ANON_LIVE_PER_HOUR` (120) `ONDORIO_ANON_IMPORT_PER_DAY` (1000) `ONDORIO_ANON_DUP_PER_DAY` (50) `ONDORIO_PUBLIC=false` (self-host: no analytics, admin token generated on first start) `ONDORIO_CACHE_SECS` `ONDORIO_TRUST_PROXY` `ONDORIO_ADMIN_TOKEN` (enables `/admin`; unset = 404) `ONDORIO_TRAFFIC_DAYS` (traffic retention, default 90) `ONDORIO_GSC_TOKEN` (Search Console meta tag) `ONDORIO_GSC_FILE` (Search Console HTML-file verification name).
 
 ## Modes, trust, admin, SEO
 - Modes: **code mode** (variant `code`: task, subtype, scope buckets, stack, context; verified from git/CI) and **normal mode** (variant `normal`, the default: domain, kind, input size, output type, context; accepted/edited/reused). Marketing pages `/code-mode`, `/normal-mode`, taxonomy at `/taxonomy`, and result pages per class (`/code/{task}[/{subtype}]`, `/normal/...`, each with a `.json` twin) that exist only once enough independent contributors reported (default 3). The old variant name `general` is still accepted.
@@ -33,7 +40,7 @@ Env: `ONDORIO_ADDR` `ONDORIO_DB` `ONDORIO_ORIGIN` `ONDORIO_MIN_N` (min independe
 `/connect` (setup per client with a tool picker), `/me` (your own receipts, read with your device key in the browser), `/state` (live counts and which task types have results; never per-model figures below the minimum), `/start`, `/try`, `/code-mode`, `/normal-mode`, `/docs`, `/agents`, `/trust`, `/taxonomy`.
 
 ## Release and deploy
-One script: `scripts/ship.sh test | bump X.Y.Z | deploy | publish | check` (needs `.deploy.env`, gitignored: `HOST=` and `KEY=`). Server-only changes need just `deploy`; client changes also need `bump`, then `publish` (npm and registry, by hand). Details: [docs/release.md](docs/release.md), host layout: [DEPLOY.md](DEPLOY.md).
+One script: `scripts/ship.sh test | bump X.Y.Z | deploy | publish | check` (needs `.deploy.env`, gitignored: `HOST=` and `KEY=`). Server-only changes need just `deploy`; client changes also need `bump`, then `publish` (npm and registry, by hand). Details: [docs/release.md](docs/release.md), host layout: [ops/DEPLOY.md](ops/DEPLOY.md) (maintainer only).
 
 ## Site pages
 `python3 scripts/gen_pages.py` regenerates the marketing and docs pages in `site/`, plus the shared `site.css` (design tokens, light and dark), `tokens.css` (tokens only, also used by the admin), `glossary.js` (from `GLOSSARY` in the script, used for Docs and first-use tooltips), `_header.html` and `_footer.html` (spliced into the Go-rendered pages, never served) (they are embedded in the server binary, so rebuild the image after changing them).

@@ -67,7 +67,7 @@ After the answer, say: "I used it with small edits." Claude should call `ondorio
 Check: Product data → `normal / writing / summarize`, Outcome signals shows `accepted` and avg edited.
 
 ### Public pages
-With `ONDORIO_MIN_N=1` in the sandbox a result page appears at `$BASE/normal/writing/summarize` after the first receipt. In production (min 3) it appears when 3 independent devices have reported; until then it 404s on purpose.
+With `ONDORIO_MIN_N=1` in the sandbox a result page appears at `$BASE/normal/writing/summarize` after the first receipt. In production it also exists from the first report, with its sample size, but search engines are asked not to index it until it has 3 reports (`ONDORIO_INDEX_MIN_N`); a task type nobody has reported 404s on purpose.
 
 ## What to look for
 - Does Claude call preflight unprompted when the CLAUDE.md block is present? If not, strengthen the wording.

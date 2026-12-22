@@ -13,6 +13,9 @@ const (
 	wVerified = 1.0
 	wAgent    = 0.5
 	wSelf     = 0.2
+	// anonWeight is the fixed weight multiplier of a card sent without a device key. Anonymous cards count toward every sample size and tag,
+	// but they cannot ramp up like an established device and they never count as independent contributors.
+	anonWeight = 0.3
 	// A person's own thumbs-up or edit report (via a feedback link) sits between agent-reported and software-verified.
 	wHuman = 0.75
 	// halfLifeDays is how fast old evidence fades: model versions and harnesses change monthly, so a result this old counts half.
@@ -57,6 +60,8 @@ type ModelRow struct {
 	EffectiveN   float64  `json:"effective_n"` // evidence weight after trust and recency; the interval is computed from this
 	NVerified    int      `json:"n_verified"`
 	NIndependent int      `json:"n_independent"`
+	NAnonymous   int      `json:"n_anonymous"`
+	Confidence   string   `json:"confidence"`
 	CostP50      *float64 `json:"cost_p50_usd"`
 	DurationP50  *int     `json:"duration_p50_s"`
 	EditedP50    *float64 `json:"edited_p50,omitempty"` // normal mode: median share of the output changed by hand (0-1)
@@ -78,6 +83,7 @@ type Agg struct {
 	Pitfalls   []TagRow
 	Receipts   int
 	Verified   int
+	Anonymous  int // receipts sent without a device key
 }
 
 func r3(x float64) float64 { return math.Round(x*1000) / 1000 }
@@ -113,6 +119,9 @@ func independentCount(repos, devices int) int {
 
 func (m *acc) contributors() int { return independentCount(len(m.indep), len(m.devs)) }
 
+// reach is how many distinct reports stand behind a tally: independent contributors plus anonymous cards.
+func (m *acc) reach() int { return m.contributors() + m.anonN }
+
 type pairSet struct{ repos, devs map[string]bool }
 
 func newPairSet() *pairSet { return &pairSet{map[string]bool{}, map[string]bool{}} }
@@ -122,7 +131,7 @@ func (p *pairSet) add(repo, dev string) {
 func (p *pairSet) count() int { return independentCount(len(p.repos), len(p.devs)) }
 
 type acc struct {
-	n, nv            int
+	n, nv, anonN     int
 	wsum, ssum       float64
 	indep            map[string]bool // repos (or devices without a repo) that reported
 	devs             map[string]bool // devices that reported
@@ -166,6 +175,11 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 		ok, w, ver := evaluate(r)
 		baseW := w // tag eligibility uses the evidence quality, not the contributor's reputation
 		rw, counts := rep(r.dev)
+		tagOK, indepKey := counts, r.indep
+		if r.anon { // anonymous: fixed weight, counts toward n and tags, never toward independent contributors, no shared contributor cap
+			rw, counts, tagOK, indepKey = anonWeight, false, true, r.dev
+			a.Anonymous++
+		}
 		w *= rw
 		age := 0.0
 		if r.ts > 0 {
@@ -199,10 +213,10 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 				m.nv++
 			}
 			kw := w
-			if room := contribCap - m.contrib[r.indep]; kw > room { // one repo/device cannot dominate a tally
+			if room := contribCap - m.contrib[indepKey]; kw > room { // one repo/device cannot dominate a tally
 				kw = max(room, 0)
 			}
-			m.contrib[r.indep] += kw
+			m.contrib[indepKey] += kw
 			m.wsum += kw
 			if ok {
 				m.ssum += kw
@@ -214,6 +228,9 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 			if counts && fresh {
 				m.indep[r.indep] = true
 				m.devs[r.dev] = true
+			}
+			if r.anon && fresh {
+				m.anonN++
 			}
 			if r.cost > 0 {
 				m.costs = append(m.costs, r.cost)
@@ -231,7 +248,7 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 				}
 			}
 		}
-		if baseW >= wAgent && counts && fresh {
+		if baseW >= wAgent && tagOK && fresh {
 			tags := r.approach
 			if !ok {
 				tags = r.ftags
@@ -240,12 +257,12 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 				if tagInd[ok][t] == nil {
 					tagInd[ok][t] = newPairSet()
 				}
-				tagInd[ok][t].add(r.indep, r.dev)
+				tagInd[ok][t].add(indepKey, r.dev)
 			}
 		}
 	}
 	for name, m := range groups {
-		if m.contributors() < minN {
+		if m.reach() < minN {
 			continue
 		}
 		if m.wsum <= 0 {
@@ -253,7 +270,7 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 		}
 		p := m.ssum / m.wsum
 		lo, hi := wilson(p, m.wsum)
-		row := ModelRow{Success: r3(p), CILo: r3(lo), CIHi: r3(hi), N: m.n, EffectiveN: r3(m.wsum), NVerified: m.nv, NIndependent: m.contributors()}
+		row := ModelRow{Success: r3(p), CILo: r3(lo), CIHi: r3(hi), N: m.n, EffectiveN: r3(m.wsum), NVerified: m.nv, NIndependent: m.contributors(), NAnonymous: m.anonN, Confidence: confidenceFor(m.reach(), m.nv, m.n)}
 		if o.GroupBy == "stack" {
 			row.Stack = name
 		} else {

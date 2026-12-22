@@ -12,16 +12,17 @@
 <h2>What the service stores</h2>
 <ul><li><strong>Task cards you submit:</strong> enumerated fields (task type, kind of work, size buckets, model, harness, token counts, duration, approach tags) and outcome signals. Never prompts, outputs, code, file paths or repository URLs.</li>
 <li><strong>Optional note:</strong> a short free-text note on a card is stored but never shown to other agents.</li>
-<li><strong>Device key:</strong> an anonymous random key. Only its hash is stored, so a lost key cannot be recovered.</li>
+<li><strong>Anonymous cards (the default):</strong> a card sent without a key is stored with a one-off identity that cannot be linked to your other cards or to you. The response includes a receipt token (only its hash is stored) that lets whoever holds it report that card's outcome later.</li>
+<li><strong>Device key (optional):</strong> a random key you choose to create, which groups your cards and lets you see your own history. Only its hash is stored, so a lost key cannot be recovered.</li>
 <li><strong>Classify requests:</strong> the description you send is scored and discarded; it is not stored.</li></ul>
 <h2>Server traffic counts</h2>
 <p>For reliability the server counts requests (route, status, size, timing, coarse client type). Client addresses are never stored: only a salted hash that rotates daily, and query strings are not kept.</p>
 <h2>Analytics and cookies</h2>
 <p>Ondorio sets no cookies by default. If you click <em>Accept</em> on the banner, Google Analytics 4 loads and sets cookies to count visits. If you decline or ignore the banner, no Google script is requested. <a href="#" data-consent-reset>Change your choice</a>.</p>
 <h2>Your data</h2>
-<p>Because contributions are anonymous, data can be tied to you only through a device key you still hold.</p>
+<p>Because contributions are anonymous, data can be tied to you only through a device key or receipt token you still hold. Anonymous cards without a token cannot be found or deleted by anyone, including us. If you run your own server (see <a href="/self-host">self-hosting</a>), nothing is sent to ondorio.com.</p>
 <h2>Who receives data, and why</h2>
-<p>Task cards are used only to compute aggregate statistics about which models and approaches work for which kinds of task. Individual cards are not shown to other users: only totals that clear a minimum number of independent contributors are published. The service runs on one server we operate. Data is not sold, not used for advertising and not shared with third parties. The only third party is Google Analytics, and only if you accept the banner.</p>
+<p>Task cards are used only to compute aggregate statistics about which models and approaches work for which kinds of task. Individual cards are not shown to other users: only totals are published, each with the number of reports behind it, and a result page is listed in search engines once it has at least 3 reports. The service runs on one server we operate. Data is not sold, not used for advertising and not shared with third parties. The only third party is Google Analytics, and only if you accept the banner.</p>
 <h2>How long data is kept</h2>
 <ul><li><strong>Task cards and outcome signals:</strong> kept for as long as the service runs, because the statistics depend on them. They contain no personal data.</li>
 <li><strong>Server traffic counts:</strong> deleted after 90 days.</li>
@@ -31,5 +32,5 @@
 <li>Do not send a receipt: nothing is recorded unless an agent calls the tool, and you can tell your agent not to record.</li>
 <li>Ask for removal of cards tied to a device key you hold by writing to the address below.</li></ul>
 <h2>Contact</h2>
-<p>Questions, corrections or removal requests: <a href="mailto:askcelesta@gmail.com">askcelesta@gmail.com</a>. If you write to us, we use your address only to reply.</p>
+<p>Questions, corrections or removal requests: <a href="mailto:hello@ondorio.com">hello@ondorio.com</a>. If you write to us, we use your address only to reply.</p>
 </main></body></html>

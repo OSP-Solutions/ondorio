@@ -1,34 +1,25 @@
-# Production: Caddy (automatic HTTPS) + Ondorio. Needs DNS A record for ondorio.com -> this host,
-# ports 80/443 open. Optional continuous backup: `docker compose --profile backup up -d`.
+# Run your own Ondorio server: your data stays on your machine.
+#   git clone https://github.com/OSP-Solutions/ondorio && cd ondorio
+#   docker compose up --build -d
+# Then point your client at it:  npx ondorio config set api http://localhost:8080
+# Full guide: docs/self-hosting.md. (The public ondorio.com is run from ops/, which you do not need.)
+name: ondorio
 services:
   ondorio:
     build: .
     restart: unless-stopped
+    ports: ["127.0.0.1:${ONDORIO_PORT:-8080}:8080"]   # local only; put your own TLS proxy in front to share it
     environment:
-      ONDORIO_ORIGIN: https://ondorio.com
-      ONDORIO_TRUST_PROXY: "true"   # behind Caddy only; never expose :8080 publicly
-      ONDORIO_MIN_N: "3"
+      ONDORIO_ORIGIN: ${ONDORIO_ORIGIN:-http://localhost:8080}
+      ONDORIO_PUBLIC: "false"                          # no marketing analytics, ever
+      ONDORIO_MIN_N: ${ONDORIO_MIN_N:-1}              # answers show from the first report, with the sample size
+      ONDORIO_INDEX_MIN_N: ${ONDORIO_INDEX_MIN_N:-3}
+      ONDORIO_ADMIN_TOKEN: ${ONDORIO_ADMIN_TOKEN:-}   # empty: one is generated on first start and printed in the log
+      ONDORIO_TRUST_PROXY: ${ONDORIO_TRUST_PROXY:-false}
     volumes: [ondorio-data:/data]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports: ["80:80", "443:443", "443:443/udp"]
-    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy-data:/data, caddy-config:/config]
-    depends_on: [ondorio]
-
-  litestream:   # optional: continuous SQLite replication to S3-compatible storage
-    image: litestream/litestream:0.3
-    profiles: [backup]
-    restart: unless-stopped
-    command: replicate /data/ondorio.db ${LITESTREAM_REPLICA_URL}
-    environment:
-      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID:-}
-      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY:-}
-    volumes: [ondorio-data:/data]
-
-volumes: {ondorio-data: {}, caddy-data: {}, caddy-config: {}}
+volumes:
+  ondorio-data: {}

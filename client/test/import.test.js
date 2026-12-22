@@ -139,7 +139,8 @@ test("--contribute --all sends code and everyday sessions anonymously (unclassif
     const r2 = await runCli(args, env);
     assert.equal(r2.code, 0, r2.err);
     assert.equal(seen.receipts.length, 3, "second run must not resend");
-    assert.equal(seen.devices, 1);
+    assert.equal(seen.devices, 0, "anonymous by default: no device key is created");
+    assert.ok(!bug.repo_hash, "anonymous cards carry no repository hash");
   } finally { srv.close(); }
 });
 

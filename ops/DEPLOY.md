@@ -1,4 +1,6 @@
-# Deploying Ondorio (shared host with askcelesta.com)
+# Deploying Ondorio (shared host with askcelesta.com): maintainer only
+
+> This is how the public ondorio.com is run. To run your own server, see ../docs/self-hosting.md.
 
 > Host address and SSH key path are placeholders here. The real values live in `DEPLOY.local.md` (gitignored).
 
@@ -43,7 +45,7 @@ www.ondorio.com {
 docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 docker buildx build --platform linux/amd64 -t ondorio:prod --load .
 docker save ondorio:prod | gzip | ssh -i <SSH_KEY> ubuntu@<HOST_IP> 'gunzip | docker load'
-scp -i <SSH_KEY> docker-compose.prod.yml ubuntu@<HOST_IP>:/home/ubuntu/ondorio/docker-compose.yml
+scp -i <SSH_KEY> ops/docker-compose.prod.yml ubuntu@<HOST_IP>:/home/ubuntu/ondorio/docker-compose.yml
 ssh -i <SSH_KEY> ubuntu@<HOST_IP> 'cd /home/ubuntu/ondorio && docker compose -p ondorio up -d'
 ```
 Caddy does not need a restart for an Ondorio-only update (it resolves `ondorio` by Docker DNS; if it was recreated, Caddy reconnects on the next request).
@@ -66,11 +68,11 @@ ssh -i <SSH_KEY> ubuntu@<HOST_IP> 'docker ps --format "{{.Names}} {{.Status}}"'
 
 Volume snapshot (scratch image has no shell):
 `docker run --rm -v ondorio_ondorio-data:/d -v $PWD:/b alpine tar czf /b/ondorio-$(date +%F).tgz -C /d .`
-Or Litestream to S3-compatible storage (see `docker-compose.yml` `backup` profile for a standalone host).
+Or Litestream to S3-compatible storage (see `ops/docker-compose.standalone.yml` `backup` profile for a standalone host).
 
 ## Standalone host (not this setup)
 
-`docker-compose.yml` + `Caddyfile` in the repo root describe a dedicated host with its own Caddy. Not used on the shared EC2 box.
+`ops/docker-compose.standalone.yml` + `ops/Caddyfile` describe a dedicated host with its own Caddy. Not used on the shared EC2 box.
 
 ## Deploy log
 

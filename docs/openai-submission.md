@@ -17,7 +17,7 @@ Sources (OpenAI, fetched 2026-12-20): developers.openai.com/plugins/deploy/submi
 | developerName (≤80) | must match the verified identity |
 | category | Developer tools / Productivity (pick in dashboard) |
 | websiteURL | https://ondorio.com |
-| supportURL | https://github.com/OSP-Solutions/ondorio/issues (also askcelesta@gmail.com on /terms) |
+| supportURL | https://github.com/OSP-Solutions/ondorio/issues (also hello@ondorio.com on /terms) |
 | privacyPolicyURL | https://ondorio.com/privacy (now has recipients, retention, controls) |
 | termsOfServiceURL | https://ondorio.com/terms (new; needs deploy) |
 | icon | site/icon.png (512x512 PNG, square) |

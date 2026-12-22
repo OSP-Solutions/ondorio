@@ -6,7 +6,7 @@ Everything needed to ship a version. Use `scripts/ship.sh` (`test`, `bump`, `dep
 
 ## Publishing guide: one channel at a time
 
-Rule for every step: you click Publish/Submit under your own account; I prepare the text and verify afterwards. Use the `?ref=` tag shown so admin > Traffic > Channels shows which one worked. Do one step, check admin the next day, then move on. Honest framing everywhere: brand new, little data yet, results need 3 independent contributors.
+Rule for every step: you click Publish/Submit under your own account; I prepare the text and verify afterwards. Use the `?ref=` tag shown so admin > Traffic > Channels shows which one worked. Do one step, check admin the next day, then move on. Honest framing everywhere: brand new, little data yet; every answer states how many reports it rests on.
 
 Reusable facts: https://ondorio.com · https://github.com/OSP-Solutions/ondorio (MIT) · `npx ondorio` · remote MCP `https://ondorio.com/mcp` · registry name `com.ondorio/ondorio`.
 Short tagline (<=60 chars): "What actually worked, for AI agents" · One-liner: "Outcome data for AI agents: ask what worked, record what happened, see what held up."
@@ -41,7 +41,7 @@ Verify: `curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=com
 
 ### Step 5: AlternativeTo ~10 min
 - Add a new app at alternativeto.net (needs an account). Category: Developer Tools / AI. Platforms: Web, CLI (npm). License: Open Source (MIT). Pricing: Free. Link: `https://ondorio.com/?ref=alternativeto`.
-- Description: use the one-liner plus "Open source, anonymous, enum-and-number cards only; results need 3 independent contributors."
+- Description: use the one-liner plus "Open source, anonymous, enum-and-number cards only; every result states its sample size."
 - Suggest it as an alternative to nothing exact; leave the alternatives field to what is honest (e.g. model leaderboards/benchmarks are different, so you may skip it).
 
 ### Step 6: There's An AI For That ~10 min
@@ -57,6 +57,8 @@ Verify: `curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=com
 Tell me which one you did. I check admin Channels for `ref:` traffic, verify the listing URL, and add it to the "Where Ondorio is listed" list in docs/launch.md.
 
 ### Release checklist (added with 0.5.1)
+
+0. `python3 scripts/policy-check.py` passes; if `tools/list` changed, review the golden-file diff and update the reviewer note (docs/policy-checklist.md).
 
 One version everywhere. `go test` fails (`TestVersionsAgree`) unless all of these match `client/package.json`:
 `const version` in `main.go`, `site/openapi.json` (`info.version`), `site/.well-known/mcp.json`, `registry/server.json` (both places), `plugins/ondorio/.claude-plugin/plugin.json`.

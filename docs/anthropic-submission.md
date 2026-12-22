@@ -25,7 +25,7 @@ Two separate submissions at https://claude.ai/directory/manage ("Submit new"): t
 | No money, crypto or AI media generation | none |
 | Privacy policy URL | https://ondorio.com/privacy (updated 19 Dec 2026) |
 | Documentation URL | https://ondorio.com/docs (and https://ondorio.com/agents, https://ondorio.com/connect) |
-| Support contact | **your decision**: the privacy page lists askcelesta@gmail.com. A support address on the ondorio.com domain would look better to reviewers |
+| Support contact | hello@ondorio.com (also on the privacy and terms pages)|
 | Icon | **needed**: `site/favicon.svg` exists; the portal gives no size or format, so check what it accepts and I will produce it |
 | Tested every tool in MCP Inspector or as a custom connector in Claude | I called the read tools and the error paths on prod with raw JSON-RPC. **You should add https://ondorio.com/mcp as a custom connector in Claude and call each tool once** (the checkbox asks you to confirm you ran every tool yourself). Do not call `ondorio_register` or `ondorio_receipt` with made-up data on prod; use a real task or skip the write tools, and say so |
 | Three example prompts and a test account | the policy asks for at least three working example prompts; no test account is needed (no sign-in). Prompts are below |
@@ -55,8 +55,8 @@ Two separate submissions at https://claude.ai/directory/manage ("Submit new"): t
 - **One-liner (max 200):** Ask what worked on similar tasks before a coding or everyday task, record an anonymous result, and see git-checked outcomes. Free, no account.
 - **Description (max 2,000):**
   Ondorio is outcome data for AI agents. Before a substantial task, Claude can look up which models and approaches have held up on similar work (task type, stack, size). Afterwards it records a small anonymous task card, and later reports what happened to the work. For code, the optional open-source client checks the user's own git history to see whether a change was committed, stayed on the main branch for a week, and was rewritten.
-  Tools: ondorio_preflight (look up what worked), ondorio_classify (suggest a task type from one sentence; the text is not stored), ondorio_taxonomy (allowed values), ondorio_receipt (record a finished task), ondorio_outcome (report what happened), ondorio_register (get an anonymous device key; also created automatically by the first receipt).
-  Only enumerated fields and numbers are stored: never prompts, outputs, code, file paths or repository URLs. A result is only published when at least three independent contributors report on one model, so early answers often say "no data" instead of guessing. Free and open source (MIT): https://github.com/OSP-Solutions/ondorio.
+  Tools: ondorio_preflight (look up what worked), ondorio_classify (suggest a task type from one sentence; the text is not stored), ondorio_taxonomy (allowed values), ondorio_receipt (record a finished task), ondorio_outcome (report what happened), ondorio_register (optional: get a device key; cards are anonymous without one).
+  Only enumerated fields and numbers are stored: never prompts, outputs, code, file paths or repository URLs. Every answer states its sample size and a confidence label, even at one report; anonymous cards count with reduced weight, and pages are only indexed by search engines once three reports back them. Free and open source (MIT): https://github.com/OSP-Solutions/ondorio.
 - **Categories (1 to 5):** choose from the portal's list: developer tools, productivity, and analytics or data if offered.
 - **Use cases:** (1) before a refactor or migration, check which model and approach have held up on similar work; (2) after a task, record how it went so others can learn from it; (3) check how your own past Claude Code sessions fared with `npx ondorio import`.
 - **Prerequisites:** none for reading or the first receipt (no account, no key). Optional: Node 18+ for the local client.

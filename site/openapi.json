@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.5.9",
+    "version": "0.7.0",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
@@ -293,6 +293,10 @@
           "reused": {
             "type": "boolean",
             "description": "normal: output was reused later"
+          },
+          "receipt_token": {
+            "type": "string",
+            "description": "the receipt_token returned with an anonymous receipt; authorizes this outcome when no device key is sent"
           }
         },
         "example": {
@@ -435,6 +439,31 @@
               ]
             },
             "description": "normal mode only"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "global",
+                "me"
+              ]
+            },
+            "description": "global (default) uses all reports; me uses only the receipts of the device key sent in the Authorization header"
+          },
+          {
+            "name": "template",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "REST only: add a receipt_template to the answer"
           }
         ],
         "responses": {
@@ -628,7 +657,8 @@
         "security": [
           {
             "deviceKey": []
-          }
+          },
+          {}
         ],
         "requestBody": {
           "required": true,
@@ -652,7 +682,7 @@
           }
         },
         "operationId": "createReceipt",
-        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same)."
+        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same). The device key is optional: without it the card is anonymous and the response carries a receipt_token."
       }
     },
     "/v1/outcomes": {
@@ -661,7 +691,8 @@
         "security": [
           {
             "deviceKey": []
-          }
+          },
+          {}
         ],
         "requestBody": {
           "required": true,
@@ -685,7 +716,7 @@
           }
         },
         "operationId": "reportOutcome",
-        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same)."
+        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same). The device key is optional: without it the card is anonymous and the response carries a receipt_token."
       }
     },
     "/mcp": {
@@ -751,11 +782,12 @@
     "/v1/receipts/batch": {
       "post": {
         "summary": "Upload imported history in bulk",
-        "description": "Up to 50 items per call, each a task card whose occurred_at is more than 6 hours ago (past work), with an optional client outcome. Same validation as POST /v1/receipts. Counts toward the imported caps (2000/device/day and 300/device/hour), separate from the 500/day live cap; cards that do not fit are returned as `deferred` (not stored) to retry later. Imported cards carry no weight until git evidence confirms the work.",
+        "description": "Up to 50 items per call, each a task card whose occurred_at is more than 6 hours ago (past work), with an optional client outcome. Same validation as POST /v1/receipts. Counts toward the imported caps (2000/device/day and 300/device/hour), separate from the 500/day live cap; cards that do not fit are returned as `deferred` (not stored) to retry later. Imported cards carry no weight until git evidence confirms the work. The device key is optional: without it the card is anonymous and the response carries a receipt_token.",
         "security": [
           {
             "deviceKey": []
-          }
+          },
+          {}
         ],
         "requestBody": {
           "required": true,

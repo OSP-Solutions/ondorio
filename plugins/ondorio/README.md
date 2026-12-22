@@ -31,9 +31,11 @@ Enums and numbers only: task type and subtype, size buckets, stack names, model,
 
 `ondorio_preflight` sends enum fields describing a task and returns aggregate results. `ondorio_classify` sends a one-sentence task description, which the server scores and discards. Claude runs lookups only when you ask, or after offering and getting your yes.
 
-## Device key
+## Anonymous by default, optional key
 
-Each published card is linked to a random anonymous device key, of which the server stores only a hash. Claude never saves the key. If you publish without one, a new key is created and shown to you once. Keep it if you want to list your cards with `ondorio_me`, group later cards as one contributor, or delete your data. Without a key, each card stands alone and carries less weight.
+You do not need a key. A card published without one is anonymous: the server gives it a one-off identity, returns a `receipt_token` so the outcome can be added in the same approved publish, and counts the card toward results with reduced weight. Claude never saves a key or token.
+
+If you want your own history (`ondorio_me`, or `scope: "me"` lookups that use only your cards), create a device key yourself with the Ondorio command-line client and keep it. Hosting your own server is documented in the repository (`docs/self-hosting.md`); this plugin always talks to ondorio.com.
 
 Privacy policy: https://ondorio.com/privacy
 Trust model and limits: https://ondorio.com/trust

@@ -21,8 +21,8 @@ Base URL: https://ondorio.com
 
 1. Preflight (no key): GET /v1/preflight?variant=code&task_type=refactor&subtype=extract-or-split&files=4-10&loc=100-399&stack=go
    or GET /v1/preflight?variant=normal&task_type=writing&subtype=summarize
-2. Get a device key once (anonymous): POST /v1/devices -> {"device_key":"odk_..."}; keep it private.
-3. Receipt when finished: POST /v1/receipts with header `Authorization: Bearer <key>` and JSON, e.g. code:
+2. Optional: a device key (POST /v1/devices -> {"device_key":"odk_..."}; keep it private) groups your cards and enables `scope=me`. Without a key cards are anonymous and the response carries a `receipt_token`.
+3. Receipt when finished: POST /v1/receipts (with `Authorization: Bearer <key>` if you have one; without it the card is anonymous) and JSON, e.g. code:
    {"v":2,"variant":"code","task_type":"refactor","subtype":"extract-or-split","scope":{"files":"4-10","loc":"100-399","layers":["backend","tests"],"had_tests":true},"stack":["go"],"model":"<model-id>","harness":"<harness>","tokens":{"in":0,"out":0,"cached":0},"duration_s":600,"cost_usd_est":1.2,"approach":["plan-first"],"failure_tags":[],"self_outcome":"success"}
    or normal:
    {"v":2,"variant":"normal","task_type":"writing","subtype":"summarize","scope":{"input":"10k-50k","output":"short-text"},"model":"<model-id>","harness":"<app>","approach":["sources-provided","format-specified"],"self_outcome":"success"}
@@ -38,7 +38,7 @@ Endpoint: POST https://ondorio.com/mcp (streamable HTTP, JSON-RPC). Tools: ondor
 
 ## Public pages
 - https://ondorio.com/connect (copy-paste setup for Claude, ChatGPT, Claude Code, VS Code, Cursor, Codex and other MCP clients; one URL, no sign-in)
-- https://ondorio.com/state (live counts: receipts, independent contributors, which task types have results; no per-model figures below the minimum)
+- https://ondorio.com/state (live counts: receipts, contributors, which task types have results)
 - https://ondorio.com/start (choose your path) and https://ondorio.com/try (browser form for people using ChatGPT, Claude or Gemini: describe a task, see what worked, record how it went)
 - https://ondorio.com/code-mode and https://ondorio.com/normal-mode: what each mode is and how it classifies work
 - https://ondorio.com/docs: install, commands, configuration, self-hosting
@@ -63,7 +63,7 @@ Preflight, classify and taxonomy answers carry `X-Ondorio-Signature` (Ed25519). 
 - [Glama listing](https://glama.ai/mcp/connectors/com.ondorio/ondorio)
 - [Agent card](https://ondorio.com/.well-known/agent-card.json)
 - [Sitemap](https://ondorio.com/sitemap.xml)
-- Leaderboard data: GET /v1/leaderboard?variant=code&task_type=refactor&period=30d (same rules as preflight: no rows below the minimum number of independent contributors).
+- Leaderboard data: GET /v1/leaderboard?variant=code&task_type=refactor&period=30d (same rules as preflight: every row states how many reports it rests on).
 - Compare stacks instead of models: add `group_by=stack` (rows come back under `stacks`). Rows are ranked by the lower bound of the confidence interval (`ci_lo`), not the raw success rate, and recent evidence counts more (weight halves every 45 days, see `half_life_days` and `effective_n`).
 - Stack filters match receipts that carry ALL the tokens you give (`stack=typescript,nextjs` does not match plain TypeScript work). Common aliases are normalized (`ts` -> `typescript`, `py` -> `python`, `golang` -> `go`) and the answer lists them under `normalized`.
 - Preflight takes `period=7d|30d|90d|all` (default all). `recommended` is set only when the top model's interval is entirely above the runner-up's; otherwise `recommendation_note` says why not. With no result, the answer carries `progress` (contributors so far vs needed) and, when another kind of work has a result, `closest` (labelled as different work).

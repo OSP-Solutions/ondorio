@@ -29,7 +29,7 @@ func (s *Server) hRotate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, envelope("ondorio.device", map[string]any{"device_key": key, "device_id": dev,
-		"note": "The old key no longer works. Store the new key privately; it is shown once. Receipts keep their device id, so nothing is lost."}))
+		"note": "The old key no longer works. The new key is shown once. Receipts keep their device id."}))
 }
 
 func (s *Server) hRevoke(w http.ResponseWriter, r *http.Request) {

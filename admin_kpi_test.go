@@ -137,7 +137,7 @@ func TestAnswerQualityIsCountedNotMixedIntoMCPTools(t *testing.T) {
 		m := r.(map[string]any)
 		got[m["confidence"].(string)] = m["answers"].(float64)
 	}
-	if got["none"] != 3 || got["low"] != 1 || got["medium"] != 0 || got["high"] != 0 {
+	if got["none"] != 3 || got["single_report"] != 1 || got["low"] != 0 || got["medium"] != 0 || got["high"] != 0 {
 		t.Fatalf("answers: %v", got)
 	}
 	for _, r := range d["mcp"].([]any) {

@@ -1,6 +1,6 @@
 {
   "name": "ondorio",
-  "version": "0.5.9",
+  "version": "0.7.0",
   "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), and get git/CI-checked results (aftermath). CLI and MCP server.",
   "type": "module",
   "bin": {
@@ -13,7 +13,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/import.test.js test/init.test.js test/chatgpt.test.js test/survival.test.js test/parity.test.js test/mcp.test.js"
+    "test": "node --test test/import.test.js test/init.test.js test/chatgpt.test.js test/survival.test.js test/parity.test.js test/mcp.test.js test/anon.test.js"
   },
   "engines": {
     "node": ">=18"
@@ -21,7 +21,8 @@
   "license": "MIT",
   "homepage": "https://ondorio.com",
   "bugs": {
-    "url": "https://github.com/OSP-Solutions/ondorio/issues"
+    "url": "https://github.com/OSP-Solutions/ondorio/issues",
+    "email": "hello@ondorio.com"
   },
   "keywords": [
     "ai",
@@ -41,5 +42,9 @@
     "type": "git",
     "url": "git+https://github.com/OSP-Solutions/ondorio.git",
     "directory": "client"
+  },
+  "author": {
+    "name": "OSP Solutions",
+    "email": "hello@ondorio.com"
   }
 }

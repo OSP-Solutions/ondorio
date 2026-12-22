@@ -33,10 +33,14 @@ func backdated(c *Card, now time.Time) bool {
 }
 
 func (s *Server) hBatch(w http.ResponseWriter, r *http.Request) {
-	dev, e := s.auth(bearer(r))
-	if e != nil {
-		writeErr(w, e)
-		return
+	anon := bearer(r) == ""
+	var dev string
+	if !anon {
+		var e *apiErr
+		if dev, e = s.auth(bearer(r)); e != nil {
+			writeErr(w, e)
+			return
+		}
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
 	if err != nil {
@@ -59,6 +63,32 @@ func (s *Server) hBatch(w http.ResponseWriter, r *http.Request) {
 		it := &req.Items[i]
 		if !backdated(&it.Card, now) {
 			results = append(results, map[string]any{"status": "rejected", "error": "batch accepts imported history only: occurred_at must be more than 6 hours ago (use POST /v1/receipts for live receipts)"})
+			continue
+		}
+		if anon { // keyless import: each card gets its own one-off identity and token; the imported budget is per address and per day
+			id, tok, e := s.anonReceipt(r, &it.Card)
+			if e != nil {
+				if e.Code == 429 {
+					deferred++
+					results = append(results, map[string]any{"status": "deferred", "retry_after_s": max(e.RetryAfter, 3600), "reason": e.Msg})
+				} else {
+					results = append(results, map[string]any{"status": "rejected", "error": e.Msg})
+				}
+				continue
+			}
+			stored++
+			res := map[string]any{"status": "stored", "receipt_id": id, "receipt_token": tok}
+			if it.Outcome != nil {
+				it.Outcome.ReceiptID = id
+				if odev, oe := s.outcomeDev("", tok, id); oe == nil {
+					if oe := s.doOutcome(odev, it.Outcome); oe != nil {
+						res["outcome"] = "rejected: " + oe.Msg
+					} else {
+						res["outcome"] = "ok"
+					}
+				}
+			}
+			results = append(results, res)
 			continue
 		}
 		if s.st.countSinceKind(dev, now.Add(-time.Hour).Unix(), 1) >= burstImported {

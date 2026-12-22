@@ -27,6 +27,11 @@ import (
 type Config struct {
 	Addr, DB, Origin string
 	MinN, CacheSecs  int
+	IndexMinN        int  // reports a result page needs before search engines may index it and the sitemap lists it
+	AnonLiveHour     int  // anonymous (keyless) live receipts per hashed-address bucket per hour
+	AnonImportDay    int  // anonymous imported receipts per hashed-address bucket per day, separate from the live limit
+	AnonDupDay       int  // identical anonymous cards accepted per 24h before further copies are set aside
+	Private          bool // a self-hosted server: no marketing analytics, even if a GA id is set
 	TrustProxy       bool
 	AdminToken       string // enables /admin when set
 	TrafficDays      int    // retention for traffic aggregates
@@ -41,6 +46,9 @@ type Server struct {
 	read      *limiter
 	write     *limiter
 	newDv     *limiter
+	anonLive  *limiter
+	anonImp   *limiter
+	bsalt     []byte
 	adminFail *limiter
 	pages     *limiter
 	rep       repCache
@@ -121,10 +129,28 @@ type OutcomeReq struct {
 	Accepted   *bool    `json:"accepted"` // general: the output was used
 	Edited     *float64 `json:"edited"`   // general: share of the output that was changed by hand, 0..1
 	Reused     *bool    `json:"reused"`   // general: the output was used again later
+	// ReceiptToken authorizes an outcome for one anonymous receipt (returned with it) when no device key is available.
+	ReceiptToken string `json:"receipt_token"`
 }
 
 func newServer(cfg Config, st *Store) *Server {
-	return &Server{cfg: cfg, st: st,
+	if cfg.IndexMinN <= 0 {
+		cfg.IndexMinN = 3
+	}
+	if cfg.AnonLiveHour <= 0 {
+		cfg.AnonLiveHour = 120
+	}
+	if cfg.AnonImportDay <= 0 {
+		cfg.AnonImportDay = 1000
+	}
+	if cfg.AnonDupDay <= 0 {
+		cfg.AnonDupDay = 50
+	}
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	return &Server{cfg: cfg, st: st, bsalt: salt,
+		anonLive:  newLimiter(float64(cfg.AnonLiveHour)/3600, 30),
+		anonImp:   newLimiter(float64(cfg.AnonImportDay)/86400, float64(cfg.AnonImportDay)),
 		read:      newLimiter(2, 60),
 		write:     newLimiter(1, 30),
 		newDv:     newLimiter(10.0/3600, 5),
@@ -355,13 +381,71 @@ func (s *Server) register() (key, id string, err *apiErr) {
 
 func (s *Server) auth(key string) (string, *apiErr) {
 	if !strings.HasPrefix(key, "odk_") || len(key) > 80 {
-		return "", &apiErr{Code: 401, Msg: "device key required: POST /v1/devices (or tool ondorio_register) to get one"}
+		return "", &apiErr{Code: 401, Msg: "device key required (or, for an anonymous receipt, its receipt_token)"}
 	}
 	id, ok := s.st.deviceByHash(hashKey(key))
 	if !ok {
 		return "", &apiErr{Code: 401, Msg: "unknown device key"}
 	}
 	return id, nil
+}
+
+// ipBucket is a pseudonymous per-address key for the anonymous limiters: a hash with a per-process random salt that changes daily.
+// It lives only in memory and is never stored with a receipt.
+func (s *Server) ipBucket(r *http.Request) string {
+	h := sha256.Sum256(append(append([]byte{}, s.bsalt...), []byte(time.Now().UTC().Format("2006-01-02")+"|"+s.ip(r))...))
+	return hex.EncodeToString(h[:8])
+}
+
+// anonAllow applies the limits for keyless cards. Live and imported cards use separate budgets, so importing history never blocks today's reports.
+func (s *Server) anonAllow(r *http.Request, imported bool) *apiErr {
+	b := s.ipBucket(r)
+	if imported {
+		if !s.anonImp.allow(b) {
+			return &apiErr{Code: 429, Msg: fmt.Sprintf("anonymous import limit reached: %d imported cards per day per address; send the newest first and continue tomorrow, or use a device key", s.cfg.AnonImportDay), RetryAfter: 3600}
+		}
+		return nil
+	}
+	if !s.anonLive.allow(b) {
+		return &apiErr{Code: 429, Msg: "rate limit exceeded: too many anonymous cards from this address in the last hour", RetryAfter: 600}
+	}
+	return nil
+}
+
+// anonReceipt stores a card with a one-off identity and returns the receipt id and a token that authorizes reporting its outcome.
+func (s *Server) anonReceipt(r *http.Request, c *Card) (id, token string, e *apiErr) {
+	if e := validateCard(c); e != nil {
+		return "", "", e
+	}
+	if e := s.anonAllow(r, backdated(c, time.Now())); e != nil {
+		return "", "", e
+	}
+	dev := "an_" + rid(10)
+	if err := s.st.createAnon(dev, time.Now().Unix()); err != nil {
+		return "", "", &apiErr{Code: 500, Msg: "could not store receipt"}
+	}
+	id, e = s.doReceipt(dev, c)
+	if e != nil {
+		s.st.dropAnon(dev)
+		return "", "", e
+	}
+	token = "ort_" + rid(16)
+	s.st.setReceiptToken(id, hashKey(token))
+	return id, token, nil
+}
+
+// outcomeDev finds who may report an outcome: the holder of the device key, or the holder of the receipt's own token.
+func (s *Server) outcomeDev(key, token, receiptID string) (string, *apiErr) {
+	if key != "" || token == "" {
+		return s.auth(key)
+	}
+	if !strings.HasPrefix(token, "ort_") || len(token) > 60 {
+		return "", &apiErr{Code: 401, Msg: "receipt_token invalid"}
+	}
+	if dev, ok := s.st.deviceByReceiptToken(receiptID, hashKey(token)); ok {
+		return dev, nil
+	}
+	return "", &apiErr{Code: 403, Msg: "receipt_token does not match this receipt"}
 }
 
 func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
@@ -407,7 +491,15 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 		}
 	}
 	fp := fingerprint(c)
-	reason := assess(c, s.st.countSinceKind(dev, now.Add(-time.Hour).Unix(), imported), s.st.dupCount(dev, fp, now.Add(-24*time.Hour).Unix()), imported == 1)
+	var reason string
+	if strings.HasPrefix(dev, "an_") { // one-off identity: burst limits live in the address limiter, duplicates are counted across all anonymous cards
+		reason = assess(c, 0, 0, imported == 1)
+		if reason == "" && s.st.anonDupCount(fp, now.Add(-24*time.Hour).Unix()) >= s.cfg.AnonDupDay {
+			reason = "duplicate"
+		}
+	} else {
+		reason = assess(c, s.st.countSinceKind(dev, now.Add(-time.Hour).Unix(), imported), s.st.dupCount(dev, fp, now.Add(-24*time.Hour).Unix()), imported == 1)
+	}
 	status := "ok"
 	if reason != "" {
 		status = "quarantined" // stored for review, excluded from every aggregate; the caller still sees a normal 201
@@ -469,6 +561,26 @@ type pfQuery struct {
 	Ctx
 	Budget float64
 	Period string // 7d, 30d, 90d or all (default): only receipts from that long ago count
+	Device string // scope "me": only this device's own receipts are used (set by resolveScope, never by the caller)
+	Scope  string // global (default) or me
+}
+
+// resolveScope turns the scope argument into the device whose data to use ("" = everyone). "me" needs a device key.
+func (s *Server) resolveScope(scope, key string) (dev, name string, e *apiErr) {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "", "global":
+		return "", "global", nil
+	case "me":
+		if key == "" {
+			return "", "", bad("scope \"me\" needs a device key; anonymous cards are not linked to a person, so they have no personal history")
+		}
+		dev, e := s.auth(key)
+		if e != nil {
+			return "", "", e
+		}
+		return dev, "me", nil
+	}
+	return "", "", bad("scope must be global or me")
 }
 
 // periodSince turns a period name into a unix cutoff (0 = no cutoff).
@@ -596,11 +708,14 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 		}
 		sort.SliceStable(levels, func(i, j int) bool { return levels[i].w > levels[j].w })
 		// One query for the broadest set (the whole task); every level below narrows it in memory instead of querying again.
-		all, err := s.st.rows(filter{variant: q.Variant, task: q.Task, since: since})
+		all, err := s.st.rows(filter{variant: q.Variant, task: q.Task, since: since, device: q.Device})
 		if err != nil {
 			return nil, &apiErr{Code: 500, Msg: "query failed"}
 		}
-		rep := s.reputation()
+		rep, minN := s.reputation(), s.cfg.MinN
+		if q.Device != "" { // personal scope: one contributor, full weight, every report counts
+			rep, minN = func(string) (float64, bool) { return 1, true }, 1
+		}
 		for _, l := range levels {
 			f := filter{variant: q.Variant, task: q.Task}
 			parts := []string{"task"}
@@ -646,28 +761,25 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 					}
 				}
 			}
-			a := aggregate(rows, s.cfg.MinN, q.Variant, rep)
+			a := aggregate(rows, minN, q.Variant, rep)
 			if len(a.Models) == 0 {
 				continue
 			}
 			rec, why := pickRecommended(a.Models, q.Budget)
-			indep := 0
+			reach := 0
 			for _, m := range a.Models {
-				if m.NIndependent > indep {
-					indep = m.NIndependent
-				}
+				reach = max(reach, m.NIndependent+m.NAnonymous)
 			}
-			conf := "low"
-			if indep >= 30 && a.Verified*2 >= a.Receipts {
-				conf = "high"
-			} else if indep >= 10 {
-				conf = "medium"
+			if q.Device != "" {
+				reach = a.Receipts
 			}
+			conf := confidenceFor(reach, a.Verified, a.Receipts)
 			out := map[string]any{
 				"match": match, "models": a.Models, "recommended": rec,
 				"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
-				"confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified},
-				"recency": map[string]any{"half_life_days": halfLifeDays, "note": "older evidence counts less: its weight halves every half_life_days"},
+				"confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified, "anonymous": a.Anonymous},
+				"evidence": evidence(q.Scope, a.Receipts, a.Anonymous, reach),
+				"recency":  map[string]any{"half_life_days": halfLifeDays, "note": "older evidence counts less: its weight halves every half_life_days"},
 			}
 			if rec == nil && why != "" {
 				out["recommendation_note"] = why
@@ -677,8 +789,9 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 		none := map[string]any{
 			"match": nil, "models": []ModelRow{}, "recommended": nil,
 			"approaches": []TagRow{}, "pitfalls": []TagRow{}, "confidence": "none",
-			"sample": map[string]any{"receipts": 0, "verified": 0},
-			"note":   "No usable data for this kind of work yet (Ondorio is new). Proceed with your own judgement. Receipts recorded for finished tasks are how this answer improves.",
+			"sample":   map[string]any{"receipts": 0, "verified": 0},
+			"note":     "No usable data for this kind of work yet.",
+			"evidence": evidence(q.Scope, 0, 0, 0),
 			// counts only: how close this kind of work is to a result
 			"progress": s.classProgress(q.Variant, q.Task),
 		}
@@ -733,9 +846,9 @@ func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
 			"variant": q.Variant, "task_type": q.Task, "subtype": q.Subtype, "stack": q.Stack, "size": q.Size, "files": q.Files, "loc": q.LOC, "spec": q.Spec, "autonomy": q.Autonomy, "grounding": q.Grounding, "audience": q.Audience, "period": q.Period,
 			"group_by": q.GroupBy, "ranked_by": "ci_lo",
 			"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
-			"min_independent_contributors": s.cfg.MinN,
-			"half_life_days":               halfLifeDays,
-			"sample":                       map[string]any{"receipts": a.Receipts, "verified": a.Verified},
+			"min_independent_contributors": s.cfg.MinN, "min_n": s.cfg.MinN,
+			"half_life_days": halfLifeDays,
+			"sample":         map[string]any{"receipts": a.Receipts, "verified": a.Verified},
 		}
 		if q.GroupBy == "stack" {
 			out["stacks"] = a.Models
@@ -1019,11 +1132,27 @@ func (s *Server) hDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, envelope("ondorio.device", map[string]any{"device_key": key, "device_id": id,
-		"note": "Store the key privately; it is shown once and cannot be recovered.",
-		"next": "Send your first receipt: POST /v1/receipts with Authorization: Bearer <device_key> and the four required fields (task_type, model, harness, outcome). Not sure of the task_type? POST /v1/classify {\"text\":\"...\"}. Guide: https://ondorio.com/start"}))
+		"note": "The key is shown once and cannot be recovered.", "docs": s.origin() + "/start"}))
 }
 
 func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
+	if bearer(r) == "" { // anonymous card: no key, a one-off identity, and a token for reporting its outcome later
+		var c Card
+		ign, e := decodeLenient(r, &c)
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		id, tok, e := s.anonReceipt(r, &c)
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		x := s.receiptExtra(id, &c)
+		x["identity"], x["receipt_token"] = "anonymous", tok
+		writeJSON(w, 201, withExtra(envelope("ondorio.receipt", x), ignoredExtra(ign)))
+		return
+	}
 	dev, e := s.auth(bearer(r))
 	if e != nil {
 		writeErr(w, e)
@@ -1044,13 +1173,13 @@ func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
-	dev, e := s.auth(bearer(r))
+	var o OutcomeReq
+	ign, e := decodeLenient(r, &o)
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
-	var o OutcomeReq
-	ign, e := decodeLenient(r, &o)
+	dev, e := s.outcomeDev(bearer(r), o.ReceiptToken, o.ReceiptID)
 	if e != nil {
 		writeErr(w, e)
 		return
@@ -1078,19 +1207,30 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	dev, scope, e := s.resolveScope(q.Get("scope"), bearer(r))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
 	pq := pfQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
-		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget, Period: q.Get("period")}
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget, Period: q.Get("period"), Device: dev, Scope: scope}
 	v, e := s.doPreflight(pq)
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
 	extra := hints.extra()
-	extra["receipt_template"] = receiptTemplate(pq)
+	if q.Get("template") == "1" { // REST integrators only; the MCP tool never returns it
+		extra["receipt_template"] = receiptTemplate(pq)
+	}
 	v = withExtra(v, extra)
 	s.rec.noteAnswer(v)
 	s.notePreflight(bearer(r))
-	cacheable(w)
+	if dev != "" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		cacheable(w)
+	}
 	s.writeSigned(w, r, 200, v)
 }
 
@@ -1219,4 +1359,34 @@ func (s *Server) classProgress(variant, task string) map[string]any {
 		}
 	}
 	return map[string]any{"contributors": n, "needed": s.cfg.MinN}
+}
+
+// confidenceFor labels how much evidence stands behind an answer. reach counts the reports (independent contributors plus anonymous cards).
+func confidenceFor(reach, verified, receipts int) string {
+	switch {
+	case reach >= 30 && verified*2 >= receipts:
+		return "high"
+	case reach >= 10:
+		return "medium"
+	case reach <= 1:
+		return "single_report"
+	}
+	return "low"
+}
+
+// evidence describes, in numbers and a fixed sentence, how many reports an answer rests on.
+func evidence(scope string, n, anon, reach int) map[string]any {
+	if scope == "" {
+		scope = "global"
+	}
+	note := "No reports for this kind of work yet."
+	switch {
+	case n == 1:
+		note = "A single report: a hint, not a result."
+	case n > 1 && reach < 10:
+		note = "A small number of reports; the interval shows how uncertain the rate is."
+	case n >= 10:
+		note = "Enough reports for a stable rate; see the interval and the verified share."
+	}
+	return map[string]any{"scope": scope, "reports": n, "anonymous": anon, "note": note}
 }
