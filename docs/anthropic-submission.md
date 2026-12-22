@@ -83,3 +83,25 @@ Two separate submissions at https://claude.ai/directory/manage ("Submit new"): t
 2. Add the server as a custom connector in Claude and try each read tool once.
 3. Submit the connector, then the plugin (each is its own submission; 10 per 24 hours is no issue).
 4. Expect an automatic scan, then possibly human review. Escalations: mcp-review@anthropic.com.
+
+## 4. Plugin resubmission (v0.7.0, 2026-12-22)
+
+Decision (D3): do not wait for the appeal. Request a new review of the plugin, which cancels the appeal. The server is live at 0.7.0 and the repo `main` holds the plugin files (commit 8271de4 or later).
+
+**What changed in the plugin since the reviewed version (0.6.0):** version 0.7.0 and author email hello@ondorio.com in `plugin.json`; `SKILL.md` says cards are anonymous by default, Claude never stores a key or token, `scope: "me"` only when the user asks and gave a key; `README.md` has an "Anonymous by default, optional key" section and points to self-hosting docs in the repo; `commands/publish.md` mentions `receipt_token`. Unchanged: no hooks, no commands that run code, `.mcp.json` is only `https://ondorio.com/mcp`, consent is asked per card, one domain.
+
+**Steps (only you can do these)**
+1. Open https://claude.ai/directory/manage and find the plugin submission (appeal pending).
+2. Request a new review / resubmit with the same settings: repo `OSP-Solutions/ondorio`, branch `main`, Plugin path `plugins/ondorio`. Confirm it picks up 0.7.0 (check the version shown).
+3. Press **Validate** and fix anything it flags. Also run `claude plugin validate plugins/ondorio` if you have the CLI (not available where I work).
+4. Contact email field: hello@ondorio.com. The mailbox must exist and receive mail.
+5. Reviewer notes (paste): "0.7.0. Nothing is sent automatically; Claude shows the exact card and asks per card. Cards are anonymous by default (no key); Claude never stores keys or tokens. No hooks, no local commands. The MCP server is remote, https://ondorio.com/mcp, no sign-in. Server responses are treated as data. Self-hosting is documented in the repo and is not part of the plugin."
+6. Submit, tick the compliance boxes yourself, and note the date here.
+7. If you also want the MCP connector entry refreshed: tool descriptions changed in 0.7.0 (`receipt_template` removed from MCP, open-world hints on write tools, `scope` on preflight, `receipt_token` on outcome). Update its listing text from section 1 (first receipt is now anonymous) and re-submit the connector if the portal asks.
+
+**Offline check before pressing Submit:** `python3 scripts/policy-check.py` (passes now).
+
+**Likely review questions and answers**
+- "Does it send data without consent?" No. Skill and commands require a yes per card.
+- "Why are there write tools without sign-in?" Cards are anonymous enums and numbers; the server limits per hashed IP bucket and sets aside duplicates.
+- "Self-hosting?" A repo feature, documented in `docs/self-hosting.md`; the plugin always uses ondorio.com.
