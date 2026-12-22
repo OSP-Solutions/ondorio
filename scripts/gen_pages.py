@@ -584,7 +584,7 @@ pages["/self-host"] = ("self-host.html", shell("/self-host", "Self-Host Ondorio:
 
 # ------------------------------------------------------------------ SUPPORT
 SUP_FAQ = [("Do I need an account?", "No. Reading and writing work without an account or a key. A device key is optional and only gives you your own history."),
-           ("How do I delete my data?", "If you created a device key, you can delete your cards with it (see the docs). Anonymous cards carry no key, so tell us the receipt id and we remove it."),
+           ("How do I delete my data?", "Cards tied to a device key you hold can be removed: write to us from the address you can show the key for, or use the key in the client. Anonymous cards without a key or receipt token cannot be found or deleted by anyone, including us, because nothing links them to you."),
            ("Something looks wrong in an answer.", "Report it with the receipt id or the page address. Answers always state their sample size, so a result built on very few reports is expected to be uncertain.")]
 sup_body = f"""<div class="hero"><h1>Support</h1>
 <p class="lede">Questions, problems or a data request about Ondorio: write to us and we will answer by email.</p></div>
