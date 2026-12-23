@@ -17,7 +17,7 @@ const (
 	// but they cannot ramp up like an established device and they never count as independent contributors.
 	anonWeight = 0.3
 	// A person's own thumbs-up or edit report (via a feedback link) sits between agent-reported and software-verified.
-	wHuman = 0.75
+	wHuman = wAgent // the rating link is handed to the agent, so nothing proves a person used it
 	// halfLifeDays is how fast old evidence fades: model versions and harnesses change monthly, so a result this old counts half.
 	halfLifeDays = 45.0
 )
@@ -337,6 +337,10 @@ func pickRecommended(models []ModelRow, budget float64) (rec any, note string) {
 	case len(cand) == 0:
 		return nil, "no model with enough evidence is within the budget"
 	case len(cand) == 1:
+		// nothing to compare it with, so it must at least succeed more often than not
+		if cand[0].Success <= 0.5 {
+			return nil, "only one model has results, and it has not succeeded more often than not, so it is not recommended"
+		}
 		return cand[0].Model, ""
 	case cand[0].CILo > cand[1].CIHi:
 		return cand[0].Model, ""

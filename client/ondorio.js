@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { survivalEvidence } from "./import.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
 // Settings: ~/.config/ondorio/config.json, each overridden by its environment variable. Defaults: the public server, anonymous cards, global results.
@@ -121,6 +122,56 @@ const tokenFor = (id) => readJSON(tokenPath, {})[id];
 const pendingPath = (r) => path.join(r, ".ondorio", "pending.json");
 const loadPending = (r) => readJSON(pendingPath(r), []);
 const savePending = (r, v) => writeJSON(pendingPath(r), v);
+
+// ---------- receipts that never reached the server ----------
+// Kept locally and sent by the next settle. Only failures where the server cannot have stored the card are queued: the API has
+// no retry id, so resending after a timeout or a 500 could count the same work twice.
+const unsentPath = path.join(path.dirname(cfgPath), "unsent.json"); // normal-mode cards: they belong to no repository
+const lockPath = path.join(path.dirname(cfgPath), "settle.lock");
+const UNDELIVERED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH", "EADDRNOTAVAIL", "EPERM", "EACCES", "UND_ERR_CONNECT_TIMEOUT"]);
+const undelivered = (err) => (err.status ? [429, 502, 503].includes(err.status) : UNDELIVERED.has(err.cause?.code || err.cause?.errors?.[0]?.code));
+const UNSENT_MAX_AGE = 30 * DAY;
+const entryId = (e) => e.receipt_id || e.local;
+const queuedEntry = (card, extra) => ({ local: "q_" + randomBytes(8).toString("hex"), ts: now(), card: { occurred_at: new Date().toISOString(), ...card }, reported: {}, ...extra });
+const QUEUED_NOTE = "the server could not be reached, so the card is saved on this machine and will be sent by the next settle. Do not file it again.";
+
+// Writes back a processed list, keeping entries another call added to the file in the meantime.
+function saveMerged(file, seen, kept) {
+  const added = readJSON(file, []).filter((e) => !seen.has(entryId(e)));
+  if (kept.length || added.length || fs.existsSync(file)) writeJSON(file, [...kept, ...added]);
+}
+
+// Session hooks and agents often settle at the same moment; without this a queued card could be sent twice.
+function lock() {
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  for (let i = 0; i < 2; i++) {
+    try { fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" }); return true; }
+    catch {
+      try { if (Date.now() - fs.statSync(lockPath).mtimeMs < 10 * 60 * 1000) return false; fs.unlinkSync(lockPath); } catch { /* released meanwhile */ }
+    }
+  }
+  return false;
+}
+
+// Sends one queued card. True: it now has a receipt_id. False: still unsent (or dropped, marked done).
+async function deliver(e, key, state) {
+  if (now() - e.ts > UNSENT_MAX_AGE) { e.done = true; return false; }
+  if (state.offline) return false;
+  try {
+    const res = await http("POST", "/v1/receipts", e.card, key);
+    rememberToken(res.receipt_id, res.receipt_token);
+    e.receipt_id = res.receipt_id;
+    if (res.receipt_token) e.token = res.receipt_token;
+    delete e.card; delete e.local;
+    state.sent++;
+    return true;
+  } catch (err) {
+    // a refused key can be fixed and the card sent later; a rejected card, or a send that may have arrived, is not repeated
+    if (undelivered(err)) state.offline = true;
+    else if (err.status !== 401 && err.status !== 403) e.done = true;
+    return false;
+  }
+}
 
 async function repoHash(r, salt) {
   const url = git(["remote", "get-url", "origin"], r);
@@ -259,14 +310,27 @@ async function makeReceipt(input, cwd = process.cwd()) {
     delete card.repo_hash; // normal work has no repository
   }
   await fillMeasured(card, cwd);
-  const res = await http("POST", "/v1/receipts", card, d.key);
+  let work; // git state now, so a card sent later can still be matched to its commit
+  if (variant === "code") {
+    const head = git(["rev-parse", "HEAD"], r);
+    const dirty = (git(["status", "--porcelain"], r) || "").split("\n").filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, ""));
+    work = { head0: head, dirty };
+    const lastCommitAge = head ? now() - Number(git(["log", "-1", "--format=%ct"], r) || 0) : Infinity;
+    if (head && dirty.length === 0 && lastCommitAge < 7200) work.sha = head; // work was already committed
+  }
+  let res;
+  try { res = await http("POST", "/v1/receipts", card, d.key); }
+  catch (err) {
+    if (!undelivered(err)) throw err;
+    const file = work ? pendingPath(r) : unsentPath;
+    const list = readJSON(file, []);
+    list.push(queuedEntry(card, work));
+    writeJSON(file, list);
+    return { queued: true, variant, pending: list.length, note: QUEUED_NOTE };
+  }
   rememberToken(res.receipt_id, res.receipt_token);
-  if (variant !== "code") return { receipt_id: res.receipt_id, variant, note: "report the result later with ondorio_outcome (accepted, edited, reused)" };
-  const head = git(["rev-parse", "HEAD"], r);
-  const dirty = (git(["status", "--porcelain"], r) || "").split("\n").filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, ""));
-  const entry = { receipt_id: res.receipt_id, ts: now(), head0: head, dirty, reported: {}, ...(res.receipt_token ? { token: res.receipt_token } : {}) };
-  const lastCommitAge = head ? now() - Number(git(["log", "-1", "--format=%ct"], r) || 0) : Infinity;
-  if (head && dirty.length === 0 && lastCommitAge < 7200) entry.sha = head; // work was already committed
+  if (!work) return { receipt_id: res.receipt_id, variant, note: "report the result later with ondorio_outcome (accepted, edited, reused)" };
+  const entry = { receipt_id: res.receipt_id, ts: now(), reported: {}, ...work, ...(res.receipt_token ? { token: res.receipt_token } : {}) };
   const p = loadPending(r);
   p.push(entry);
   savePending(r, p);
@@ -340,10 +404,30 @@ function ghSignals(r, sha) {
 async function settle(cwd = process.cwd()) {
   if (MODE === "off") return { settled: 0, pending: 0 };
   const r = root(cwd);
+  if (!lock()) return { settled: 0, pending: loadPending(r).length, note: "another settle is running" };
+  try { return await settleLocked(r); }
+  finally { try { fs.unlinkSync(lockPath); } catch { /* already gone */ } }
+}
+
+async function settleLocked(r) {
   const d = await device();
+  const state = { offline: false, sent: 0 };
+
+  const unsent = readJSON(unsentPath, []);
+  const unsentSeen = new Set(unsent.map(entryId));
+  for (const e of unsent) if (await deliver(e, d.key, state)) { e.done = true; saveMerged(unsentPath, unsentSeen, unsent.filter((x) => !x.done)); }
+  const waiting = unsent.filter((e) => !e.done);
+  saveMerged(unsentPath, unsentSeen, waiting);
+
   const list = loadPending(r);
+  const seen = new Set(list.map(entryId));
   let settled = 0;
   for (const e of list) {
+    if (e.card) {
+      if (!(await deliver(e, d.key, state))) continue;
+      seen.add(e.receipt_id);
+      saveMerged(pendingPath(r), seen, list.filter((x) => !x.done)); // written at once, so a crash cannot resend it
+    }
     const age = now() - e.ts;
     const send = async (signals) => {
       try { await http("POST", "/v1/outcomes", { receipt_id: e.receipt_id, source: "client", ...(d.key ? {} : { receipt_token: e.token || tokenFor(e.receipt_id) }), ...signals }, d.key); settled++; return true; }
@@ -362,17 +446,19 @@ async function settle(cwd = process.cwd()) {
       if (Object.keys(g).length === 0 || (await send(g))) e.reported.ci = true;
     }
     if (age >= 7 * DAY && e.reported.survived === undefined) {
-      const survived = git(["merge-base", "--is-ancestor", sha, "HEAD"], r) !== null && !revertExists(r, sha);
-      if (await send({ survived_7d: survived })) e.reported.survived = survived;
+      // same rule as `import`: squash-merged or unmerged work is unknown and nothing is sent, never reported as lost
+      const { survived_7d: survived } = survivalEvidence(r, [sha]);
+      if (survived !== undefined && (await send({ survived_7d: survived }))) e.reported.survived = survived;
     }
-    if (age >= 14 * DAY && e.reported.rewritten === undefined) {
-      const share = rewrittenShare(r, sha);
+    if (age >= 14 * DAY && e.reported.rewritten === undefined && git(["merge-base", "--is-ancestor", sha, "HEAD"], r) !== null) {
+      const share = rewrittenShare(r, sha); // blame is only meaningful while the commit is in this history
       if (share === null || (await send({ rewritten: share }))) { e.reported.rewritten = share; e.done = true; }
     }
+    if (age >= 30 * DAY) e.done = true; // still not on this branch: stop asking
   }
   const rest = list.filter((e) => !e.done);
-  savePending(r, rest);
-  return { settled, pending: rest.length };
+  saveMerged(pendingPath(r), seen, rest);
+  return { settled, pending: rest.length + waiting.length, ...(state.sent ? { sent: state.sent } : {}) };
 }
 
 async function outcome(a, flagsKey) {
@@ -641,7 +727,7 @@ async function main() {
   const opt = (k) => rest.find((x) => x.startsWith(`--${k}=`))?.slice(k.length + 3);
   switch (cmd) {
     case "init": case "uninstall": return init(flags);
-    case "status": { const p = loadPending(root()); return out(JSON.stringify({ pending: p.length, receipts: p.map((e) => ({ id: e.receipt_id, age_days: +((now() - e.ts) / DAY).toFixed(1), committed: e.reported.committed ?? null })) }, null, 2)); }
+    case "status": { const p = [...loadPending(root()), ...readJSON(unsentPath, [])]; return out(JSON.stringify({ pending: p.length, receipts: p.map((e) => ({ id: entryId(e), ...(e.card ? { unsent: true } : {}), age_days: +((now() - e.ts) / DAY).toFixed(1), committed: e.reported.committed ?? null })) }, null, 2)); }
     case "preflight": case "query": return out(JSON.stringify(await preflight({ task_type: args[0], stack: args[1]?.split(","), size: args[2], variant: opt("variant"), subtype: opt("subtype") }), null, 2));
     case "receipt": { let s = ""; for await (const c of process.stdin) s += c; return out(JSON.stringify(await makeReceipt(JSON.parse(s)))); }
     case "settle": { try { const r = await settle(); if (!flags.quiet || r.settled) out(JSON.stringify(r)); } catch (e) { if (!flags.quiet) throw e; } return; }

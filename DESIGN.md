@@ -39,7 +39,7 @@ Key design decision: **outcome checking is deterministic code in the client, not
 | `rewritten_soon` | % of lines in touched files changed by later commits within 14d (`git blame`/`git log -L`) | verified |
 | `self_reported` | agent's own success sense | low weight |
 
-Outcome events are **append-only and staged**: `t+0` (self), `t+1d` (CI/merge), `t+7d` (survival), `t+14d` (rewrite). A receipt can have several; analytics use the latest.
+Outcome events are **append-only and staged**: `t+0` (self), `t+1d` (CI/merge), `t+7d` (survival), `t+14d` (rewrite). A receipt can have several; analytics use the latest from the most trusted source (client, then rating link, then agent), so a weaker source cannot overturn a stronger one.
 
 ---
 

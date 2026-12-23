@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -203,9 +204,51 @@ func TestRankByIntervalNotRawRate(t *testing.T) {
 	}
 }
 
+func TestLoneModelThatMostlyFailsIsNotRecommended(t *testing.T) {
+	for _, m := range []ModelRow{{Model: "one-failure", N: 1, Success: 0}, {Model: "even-split", N: 2, Success: .5}, {Model: "mostly-fails", N: 9, Success: .2}} {
+		if rec, why := pickRecommended([]ModelRow{m}, 0); rec != nil || why == "" {
+			t.Fatalf("%s must not be recommended: %v", m.Model, rec)
+		}
+	}
+}
+
+func TestWeakerSourceCannotOverturnStrongerOne(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "rank.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	send := func(id string, o OutcomeReq) {
+		if err := st.insertOutcome(id, 1, &o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	latest := func(id, col string) (v int) {
+		if err := st.db.QueryRow(`SELECT COALESCE(`+col+`,-1) FROM receipt_latest WHERE receipt_id=?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	send("rated", OutcomeReq{Source: "human", ReceiptID: "rated", Accepted: &no})
+	send("rated", OutcomeReq{Source: "agent", ReceiptID: "rated", Accepted: &yes, Reused: &yes})
+	if latest("rated", "accepted") != 0 || latest("rated", "reused") != -1 || latest("rated", "human") != 1 {
+		t.Fatal("the agent overturned the rating")
+	}
+	send("checked", OutcomeReq{Source: "agent", ReceiptID: "checked", Accepted: &yes, CIPassed: &yes})
+	send("checked", OutcomeReq{Source: "client", ReceiptID: "checked", Committed: &no})
+	if latest("checked", "accepted") != -1 || latest("checked", "ci_passed") != -1 || latest("checked", "committed") != 0 {
+		t.Fatal("agent claims must not take the weight of a git check")
+	}
+	send("checked", OutcomeReq{Source: "client", ReceiptID: "checked", CIPassed: &no})
+	send("checked", OutcomeReq{Source: "agent", ReceiptID: "checked", Committed: &yes})
+	if latest("checked", "committed") != 0 || latest("checked", "ci_passed") != 0 || latest("checked", "client") != 1 {
+		t.Fatal("client signals must accumulate and stay")
+	}
+}
+
 func TestRecommendationRespectsBudget(t *testing.T) {
 	c1, c2 := 1.0, 9.0
-	ms := []ModelRow{{Model: "pricey", CILo: .9, CIHi: .99, CostP50: &c2}, {Model: "cheap", CILo: .3, CIHi: .5, CostP50: &c1}}
+	ms := []ModelRow{{Model: "pricey", CILo: .9, CIHi: .99, CostP50: &c2}, {Model: "cheap", Success: .8, N: 5, CILo: .3, CIHi: .9, CostP50: &c1}}
 	rec, _ := pickRecommended(ms, 2)
 	if rec != "cheap" || ms[0].WithinBudget == nil || *ms[0].WithinBudget {
 		t.Fatalf("budget must exclude the pricey model: %v %+v", rec, ms)
@@ -536,7 +579,8 @@ func TestReceiptLatestKeepsNewestNonNull(t *testing.T) {
 	key := register(t, ts.URL)
 	_, r := call(t, "POST", ts.URL+"/v1/receipts", key, `{"v":1,"task_type":"bugfix","model":"mm","harness":"h1","self_outcome":"unknown"}`)
 	id := r["receipt_id"].(string)
-	for _, body := range []string{`{"committed":true}`, `{"committed":false,"ci_passed":true}`, `{"survived_7d":true,"source":"client"}`, `{"rewritten":0.3}`} {
+	// the agent's newest values merge; the client's replace them, and a later agent claim changes nothing
+	for _, body := range []string{`{"committed":true}`, `{"committed":false,"ci_passed":true}`, `{"survived_7d":true,"source":"client"}`, `{"rewritten":0.3,"source":"client"}`, `{"committed":true,"rewritten":0.9}`} {
 		b := strings.Replace(body, "{", `{"receipt_id":"`+id+`",`, 1)
 		if code, m := call(t, "POST", ts.URL+"/v1/outcomes", key, b); code != 201 {
 			t.Fatalf("%d %v", code, m)
@@ -547,7 +591,7 @@ func TestReceiptLatestKeepsNewestNonNull(t *testing.T) {
 		t.Fatalf("rows %v %v", rows, err)
 	}
 	r0 := rows[0]
-	if r0.committed == nil || *r0.committed || r0.ci == nil || !*r0.ci || r0.surv == nil || !*r0.surv || r0.rewritten == nil || *r0.rewritten != 0.3 || !r0.client {
+	if r0.committed != nil || r0.ci != nil || r0.surv == nil || !*r0.surv || r0.rewritten == nil || *r0.rewritten != 0.3 || !r0.client {
 		t.Fatalf("latest signals wrong: committed=%v ci=%v surv=%v rw=%v client=%v", r0.committed, r0.ci, r0.surv, r0.rewritten, r0.client)
 	}
 }

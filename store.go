@@ -231,7 +231,9 @@ func (s *Store) insertOutcome(receiptID string, ts int64, o *OutcomeReq) error {
 		nb(o.Accepted), o.Edited, nb(o.Reused)); err != nil {
 		return err
 	}
-	// receipt_latest keeps the newest non-null value of each signal per receipt, so aggregates join one row instead of running a subquery per signal.
+	// receipt_latest holds the signals of the most trusted source that has reported on a receipt: git checks from the client, then the
+	// rating link, then the agent. A better source replaces what a weaker one said, the same source updates its newest non-null values,
+	// and a weaker one stays in the history only. So an agent cannot overturn a git check or a rating, or borrow their weight.
 	client, human := 0, 0
 	switch o.Source {
 	case "client":
@@ -239,14 +241,18 @@ func (s *Store) insertOutcome(receiptID string, ts int64, o *OutcomeReq) error {
 	case "human":
 		human = 1
 	}
+	const newRank, oldRank = "(excluded.client*2+excluded.human)", "(receipt_latest.client*2+receipt_latest.human)"
+	var set []string
+	for _, c := range []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten", "accepted", "edited", "reused"} {
+		set = append(set, c+"=CASE WHEN "+newRank+">"+oldRank+" THEN excluded."+c+" WHEN "+newRank+"="+oldRank+
+			" THEN COALESCE(excluded."+c+", receipt_latest."+c+") ELSE receipt_latest."+c+" END")
+	}
+	for _, c := range []string{"client", "human"} {
+		set = append(set, c+"=CASE WHEN "+newRank+">"+oldRank+" THEN excluded."+c+" ELSE receipt_latest."+c+" END")
+	}
 	if _, err := tx.Exec(`INSERT INTO receipt_latest(receipt_id,committed,ci_passed,pr_merged,survived_7d,rewritten,accepted,edited,reused,client,human)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(receipt_id) DO UPDATE SET
-		 committed=COALESCE(excluded.committed, receipt_latest.committed), ci_passed=COALESCE(excluded.ci_passed, receipt_latest.ci_passed),
-		 pr_merged=COALESCE(excluded.pr_merged, receipt_latest.pr_merged), survived_7d=COALESCE(excluded.survived_7d, receipt_latest.survived_7d),
-		 rewritten=COALESCE(excluded.rewritten, receipt_latest.rewritten), accepted=COALESCE(excluded.accepted, receipt_latest.accepted),
-		 edited=COALESCE(excluded.edited, receipt_latest.edited), reused=COALESCE(excluded.reused, receipt_latest.reused),
-		 client=MAX(receipt_latest.client, excluded.client), human=MAX(receipt_latest.human, excluded.human)`,
+		ON CONFLICT(receipt_id) DO UPDATE SET `+strings.Join(set, ", "),
 		receiptID, nb(o.Committed), nb(o.CIPassed), nb(o.PRMerged), nb(o.Survived7d), o.Rewritten, nb(o.Accepted), o.Edited, nb(o.Reused), client, human); err != nil {
 		return err
 	}
