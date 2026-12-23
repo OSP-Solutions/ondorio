@@ -26,14 +26,14 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	tasks, _ := s.publishedCells()
 	var groups []group
 	for _, vi := range variantInfos {
-		g := group{Title: modeLabel(vi.variant) + ": task types with results", Desc: fmt.Sprintf("Each has at least one model with %d or more reports; pages with fewer are readable but not indexed.", s.cfg.IndexMinN)}
+		g := group{Title: modeLabel(vi.variant) + ": task types with results", Desc: fmt.Sprintf("Each has reports from at least %d independent contributors. Other results can be read but are not listed here.", s.cfg.IndexMinN)}
 		for _, c := range tasks {
 			if c.Variant == vi.variant {
 				g.Links = append(g.Links, link{Label: humanize(c.Task), URL: vi.base + "/" + c.Task})
 			}
 		}
 		if len(g.Links) == 0 {
-			g = group{Title: modeLabel(vi.variant) + ": no task type has results yet", Desc: fmt.Sprintf("A task type is listed here once it has %d reports.", s.cfg.IndexMinN)}
+			g = group{Title: modeLabel(vi.variant) + ": no task type has results yet", Desc: fmt.Sprintf("A task type is listed here once %d independent contributors have reported on it.", s.cfg.IndexMinN)}
 		}
 		groups = append(groups, g)
 	}
@@ -51,21 +51,21 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 		}
 		progress = append(progress, progressRow{
 			Label: fmt.Sprintf("%s: %s", modeLabel(c.Variant), humanize(c.Task)), N: c.Contributors, Of: s.cfg.IndexMinN,
-			Text: fmt.Sprintf("%d of %d reports", c.Contributors, s.cfg.IndexMinN), URL: "/try?variant=" + c.Variant + "&task=" + c.Task})
+			Text: fmt.Sprintf("%d of %d contributors", c.Contributors, s.cfg.IndexMinN), URL: "/try?variant=" + c.Variant + "&task=" + c.Task})
 	}
 	weeks, weeksText := s.weeklyReceipts(12)
 	tiles := []tile{
-		{"Carrying weight", fmt.Sprint(weighted), "reported live with a known outcome, or confirmed by git"},
+		{"Live or git-checked", fmt.Sprint(weighted), "reported live with a known outcome, or confirmed by git"},
 		{"Recorded", fmt.Sprint(receipts), fmt.Sprintf("%d live, %d imported from past sessions", live, imported)},
 		{"Contributors", fmt.Sprint(contributors), "distinct devices, including anonymous cards"},
 		{"Checked from git", fmt.Sprint(verified), "receipts with a client-measured outcome"},
 		{"Task types with results", fmt.Sprintf("%d of %d", len(tasks), taskTypes), "of those that have receipts"},
 	}
-	intro := fmt.Sprintf("%d receipts carry weight today (reported live with a known outcome, or confirmed by git evidence), out of %d recorded from %d contributors. Imported history carries no weight until git evidence confirms it.",
+	intro := fmt.Sprintf("%d receipts were reported live with a known outcome or confirmed by git evidence, out of %d recorded from %d contributors. Imported history that git has not confirmed counts only at the lowest weight.",
 		weighted, receipts, contributors)
 	crumbs := []crumb{{"Ondorio", "/"}, {"State of the data", "/state"}}
 	p := &page{
-		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups, Tiles: tiles, Progress: progress, Weeks: weeks, WeeksText: weeksText, ProgressDesc: fmt.Sprintf("Task types still short of the %d reports a public, indexed result page needs. Answers are available from the first report.", s.cfg.IndexMinN),
+		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups, Tiles: tiles, Progress: progress, Weeks: weeks, WeeksText: weeksText, ProgressDesc: fmt.Sprintf("Task types with fewer than %d independent contributors, so not listed above. Answers are available from the first report.", s.cfg.IndexMinN),
 		Desc: "How much outcome data Ondorio has, how many independent contributors are behind it, and which task types already have results. Counts only; no per-model figures below the minimum.",
 		H1:   "State of the data", Intro: intro, JSON: "/v1/stats",
 	}

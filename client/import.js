@@ -493,13 +493,13 @@ export async function run({ opt, rest, deps, out }) {
   if (!batch.length && !upgrades.length) return 0;
   if (batch.length) console.error("Example card (this is the whole payload shape; every card looks like this):\n" + JSON.stringify(buildCard(batch[0], "preview"), null, 2));
   if (upgrades.length) console.error("Example outcome update:\n" + JSON.stringify({ receipt_id: "rc_…", source: "client", ...upgrades[0].surv }, null, 2));
-  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote (coding sessions only), whether work landed, and for older coding work whether it was still in place a week later and what share was rewritten within two weeks.\nNever sent: prompts, names of people or companies, file or project names, repo names, branch names, commit messages, code, anything you typed. Imported cards carry no weight until git evidence confirms the work, and are labeled as imported history.");
+  console.error("\nSent: task type, model, token counts, active time, day of the session, size/scope buckets, a salted hash of the git remote (coding sessions only), whether work landed, and for older coding work whether it was still in place a week later and what share was rewritten within two weeks.\nNever sent: prompts, names of people or companies, file or project names, repo names, branch names, commit messages, code, anything you typed. Imported cards are labeled as imported history and count at the lowest weight until git evidence confirms the work.");
   if (all && batch.length > MAX) console.error(`\n--all: ${batch.length} cards, sent in batches of ${CHUNK}. The server accepts ${anon ? "1000 anonymous imported cards per day" : `${MAX} imported cards per hour per device`}, newest first, so this will pause and resume by itself; Ctrl-C is safe and re-running resumes where it stopped.`);
   else if (eligible.length > MAX) console.error(`\nThis run sends the first ${MAX} (the server's hourly import budget). Use --all to send everything (it waits for the budget), or re-run in an hour.`);
   if (!flag("yes")) { const a = await ask(`Send ${batch.length} cards${upgrades.length ? ` and ${upgrades.length} outcome updates` : ""} to ${deps.api}? [y/N] `); if (!/^y(es)?$/i.test(a)) { console.error("Nothing sent."); return 0; } }
   // an earlier import on this machine keeps its device and salt in the shared state file: reuse them so repeated runs look like one contributor
   const device = state.device && state.salt ? { key: state.device, salt: state.salt } : await deps.device();
-  if (!state.device && device.key && device.salt !== "env") { state.device = device.key; state.salt = device.salt; writeState(state); }
+  if (!state.device && device.key && !device.fromEnv) { state.device = device.key; state.salt = device.salt; writeState(state); }
   let sent = 0, failed = 0, useBatch = true;
   for (let i = 0; i < batch.length;) {
     const chunk = batch.slice(i, i + CHUNK);

@@ -85,7 +85,13 @@ async function http(method, p, body, key) {
 // Identity. Default: anonymous (no key, no stored identifier). A persistent device key exists only if the user set one up
 // (`ondorio key setup`, or ONDORIO_KEY). config.identity = "anonymous" ignores a saved key.
 async function device() {
-  if (process.env.ONDORIO_KEY) return { key: process.env.ONDORIO_KEY, salt: "env" };
+  const envKey = process.env.ONDORIO_KEY;
+  if (envKey) {
+    // the salt for repository hashes must be secret: reuse the saved one for the same key, else derive one from the key itself
+    const saved = readJSON(cfgPath, null);
+    const salt = saved?.key === envKey && saved.salt ? saved.salt : createHmac("sha256", envKey).update("ondorio-repo-salt").digest("hex").slice(0, 32);
+    return { key: envKey, salt, fromEnv: true };
+  }
   if (CONFIG.identity === "anonymous") return { key: undefined, salt: undefined, anonymous: true };
   const d = readJSON(cfgPath, null);
   if (d?.key) return d;

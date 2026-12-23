@@ -3,7 +3,7 @@
   "name": "com.ondorio/ondorio",
   "title": "Ondorio",
   "description": "Look up what worked on similar tasks, record how it went, report the outcome. Free, no account.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "websiteUrl": "https://ondorio.com",
   "repository": {
     "url": "https://github.com/OSP-Solutions/ondorio",
@@ -28,7 +28,7 @@
     {
       "registryType": "npm",
       "identifier": "ondorio",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "transport": {
         "type": "stdio"
       }

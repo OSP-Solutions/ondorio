@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -108,4 +109,18 @@ test("settle reports squash-merged work as unknown, not lost", async () => {
     assert.equal((await run(["settle"], repo, { ...env, ONDORIO_API: "http://127.0.0.1:" + srv.address().port })).code, 0);
     assert.deepEqual(sent, [], "neither survived:false nor rewritten:1 is sent");
   } finally { srv.close(); }
+});
+
+test("a key from ONDORIO_KEY gets a secret, stable salt for repository hashes", async () => {
+  const hashFor = async (key) => {
+    const { repo, env } = setup();
+    execFileSync("git", ["remote", "add", "origin", "https://example.test/a/b.git"], { cwd: repo });
+    const { srv, seen, url } = await server();
+    try { json(await run(["receipt"], repo, { ...env, ONDORIO_API: url, ONDORIO_KEY: key }, card("code"))); return seen.receipts[0].repo_hash; }
+    finally { srv.close(); }
+  };
+  const first = await hashFor("odk_one");
+  assert.equal(first, await hashFor("odk_one"), "the same on another machine with the same key");
+  assert.notEqual(first, await hashFor("odk_two"));
+  assert.notEqual(first, createHmac("sha256", "env").update("https://example.test/a/b.git").digest("hex").slice(0, 32), "not guessable from the URL alone");
 });

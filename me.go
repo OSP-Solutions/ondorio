@@ -36,8 +36,8 @@ func receiptWhy(status, qreason, self, derived string, imported, clientOutcome, 
 		return false, "set aside (" + qreason + "): it is kept but never counted"
 	case derived == "ondorio":
 		return true, "counts as a data point; following Ondorio's own advice is not independent evidence for the contributor minimum"
-	case imported && !clientOutcome:
-		return false, "imported history carries no weight until git evidence confirms it: run `npx ondorio import --contribute`, which sends survival evidence for these"
+	case imported && !clientOutcome && self != "unknown":
+		return true, "imported history counts as a self-report, the lowest weight, until git evidence confirms it: run `npx ondorio import --contribute`, which sends survival evidence for these"
 	case self == "unknown" && !anyOutcome:
 		return false, "self_outcome is unknown and no outcome was reported: send one with ondorio_outcome to give it weight"
 	case devWeight < 1:

@@ -331,7 +331,7 @@ func TestStateLeadsWithWeightedCountsAndShowsProgress(t *testing.T) {
 	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success"}`)
 	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"refactor","model":"model-a","harness":"h-one","self_outcome":"unknown"}`)
 	_, body, _ := get(t, ts.URL+"/state", googlebot)
-	if !strings.Contains(body, "1 receipts carry weight today") || !strings.Contains(body, "out of 2 recorded") || !strings.Contains(body, "1 of 3 reports") {
+	if !strings.Contains(body, "1 receipts were reported live") || !strings.Contains(body, "out of 2 recorded") || !strings.Contains(body, "1 of 3 contributors") {
 		t.Fatalf("state page: %s", body[strings.Index(body, "<h1"):min(len(body), strings.Index(body, "<h1")+1500)])
 	}
 }
@@ -359,7 +359,7 @@ func TestStatePageTilesProgressAndWeeklyChart(t *testing.T) {
 	key := register(t, ts.URL)
 	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success"}`)
 	_, body, _ := get(t, ts.URL+"/state", googlebot)
-	for _, want := range []string{`<ul class="tiles">`, "Carrying weight", "Task types with results", `<progress max="3" value="1">`, "1 of 3 reports",
+	for _, want := range []string{`<ul class="tiles">`, "Live or git-checked", "Task types with results", `<progress max="3" value="1">`, "1 of 3 contributors",
 		`href="/try?variant=code&amp;task=bugfix"`, "Receipts per week", `class="wk"`, "View as table", "1 receipts in the last 12 weeks"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("state page missing %q", want)
