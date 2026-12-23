@@ -31,7 +31,7 @@ func envInt(k string, d int) int {
 }
 
 // version is the single product version: the MCP serverInfo, the agent card and the published files must all equal it (see version_test.go).
-const version = "0.7.2"
+const version = "0.7.3"
 
 func main() {
 	cfg := Config{

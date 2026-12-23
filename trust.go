@@ -28,7 +28,7 @@ const (
 	repBadFactor   = 0.25 // weight multiplier for hostile devices
 )
 
-var reNoteFlags = regexp.MustCompile(`(?i)(https?://|ignore (all |any )?(previous|prior|above)|system prompt|you are now|run (this|the following)|curl |wget |\\|\\s*sh\\b|<script)`)
+var reNoteFlags = regexp.MustCompile(`(?i)(https?://|ignore (all |any )?(previous|prior|above)|system prompt|you are now|run (this|the following)|curl |wget |\|\s*sh\b|<script)`)
 
 // fingerprint identifies a card's content (not its note) for duplicate detection.
 func fingerprint(c *Card) string {

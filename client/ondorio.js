@@ -2,7 +2,7 @@
 // Ondorio client: zero dependencies. CLI + stdio MCP server.
 // Distills task cards locally, verifies outcomes from git/CI, talks to the Ondorio API.
 import { execFileSync } from "node:child_process";
-import { createHmac, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, createHmac, createPublicKey, randomBytes, verify } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,6 +65,10 @@ async function checkSignature(p, text, header) {
   if (!verify(null, msg, key, Buffer.from(m.sig || "", "base64url"))) throw new Error("response signature is invalid; ignoring it");
 }
 
+// ondorio.com signs these answers, and so does any server whose key is already pinned: a missing signature there means it was
+// removed on the way. A self-hosted server that has never signed is not required to.
+const mustBeSigned = (p) => /^\/v1\/(preflight|classify)(\?|$)/.test(p) && (API === "https://ondorio.com" || readJSON(pinPath, null)?.api === API);
+
 async function http(method, p, body, key) {
   const res = await fetch(API + p, {
     method,
@@ -75,6 +79,7 @@ async function http(method, p, body, key) {
   const text = await res.text();
   const sig = res.headers.get("x-ondorio-signature");
   if (sig && res.ok) await checkSignature(p, text, sig);
+  else if (res.ok && mustBeSigned(p)) throw new Error("response is not signed, so it cannot be trusted; ignoring it");
   let json = {};
   try { json = JSON.parse(text); } catch { /* not JSON */ }
   if (sig && res.ok && json && typeof json === "object") Object.defineProperty(json, "_signed", { value: sig.match(/kid=([^;\s]+)/)?.[1] || true, enumerable: false });
@@ -256,18 +261,57 @@ function scopeFromGit(r) {
 }
 
 // ---------- automatic duration and token usage (never required, never guessed) ----------
-// Duration: time since this machine's last preflight. Tokens: summed from the numeric usage fields of the local Claude Code
-// session log since that preflight (only numbers are read; nothing else is kept or sent). Disable with ONDORIO_NO_USAGE=1.
+// Duration: time since this session's last preflight. Tokens: summed from the numeric usage fields of this session's Claude Code
+// log since that preflight (only numbers are read; nothing else is kept or sent). Disable with ONDORIO_NO_USAGE=1.
+// Agents often run in parallel on one machine, so each session (or, without a session id, each folder) has its own start time.
 const preflightPath = path.join(path.dirname(cfgPath), "last-preflight.json");
+const PREFLIGHT_MAX_AGE = 6 * 3600;
+const sessionId = () => (/^[\w-]+$/.test(process.env.CLAUDE_CODE_SESSION_ID || "") ? process.env.CLAUDE_CODE_SESSION_ID : null);
+const timerKey = (cwd) => sessionId() || createHash("sha256").update(root(cwd)).digest("hex").slice(0, 16);
+// An MCP server is one process per session, so its own memory is the surest record; the file serves the CLI, one process per command.
+const myPreflights = new Map();
+
+function readPreflights() {
+  const all = readJSON(preflightPath, {});
+  return Object.fromEntries(Object.entries(all).filter(([, t]) => Number.isFinite(t) && now() - t <= PREFLIGHT_MAX_AGE));
+}
+
+function notePreflight(cwd = process.cwd()) {
+  const key = timerKey(cwd), t = now();
+  myPreflights.set(key, t);
+  writeJSON(preflightPath, { ...readPreflights(), [key]: t });
+}
+
+// Returns when this session's last preflight ran (0 if unknown) and clears it, leaving other sessions' timers alone.
+function takePreflight(cwd) {
+  const key = timerKey(cwd), all = readPreflights();
+  const t = myPreflights.get(key) ?? all[key];
+  myPreflights.delete(key);
+  if (t === undefined) return 0;
+  if (all[key] === t) {
+    delete all[key];
+    try { writeJSON(preflightPath, all); } catch { /* optional timing hint */ }
+  }
+  return now() - t <= PREFLIGHT_MAX_AGE ? t : 0;
+}
+
+// This session's log. Without a session id, only a log that is the sole one written since the preflight: two active ones are ambiguous.
+function sessionLog(dir, since) {
+  const id = sessionId();
+  if (id && fs.existsSync(path.join(dir, id + ".jsonl"))) return path.join(dir, id + ".jsonl");
+  if (id) return null;
+  const active = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl") && fs.statSync(path.join(dir, f)).mtimeMs >= since * 1000);
+  return active.length === 1 ? path.join(dir, active[0]) : null;
+}
 
 async function claudeCodeUsage(cwd, since) {
   if (process.env.ONDORIO_NO_USAGE === "1") return null;
   try {
     const dir = path.join(os.homedir(), ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.m - a.m);
-    if (!files.length) return null;
+    const log = sessionLog(dir, since);
+    if (!log) return null;
     const byMsg = new Map();
-    const rl = readline.createInterface({ input: fs.createReadStream(path.join(dir, files[0].f), { encoding: "utf8" }), crlfDelay: Infinity });
+    const rl = readline.createInterface({ input: fs.createReadStream(log, { encoding: "utf8" }), crlfDelay: Infinity });
     for await (const line of rl) {
       if (!line.includes('"usage"')) continue;
       let o; try { o = JSON.parse(line); } catch { continue; }
@@ -282,8 +326,7 @@ async function claudeCodeUsage(cwd, since) {
 }
 
 async function fillMeasured(card, cwd) {
-  const pre = readJSON(preflightPath, null);
-  const since = pre && now() - pre.t <= 6 * 3600 ? pre.t : 0;
+  const since = takePreflight(cwd);
   const measured = [];
   if (!card.duration_s && since && now() - since >= 1) { card.duration_s = now() - since; measured.push("duration"); }
   const noTokens = !card.tokens || !(card.tokens.in || card.tokens.out || card.tokens.cached);
@@ -292,7 +335,6 @@ async function fillMeasured(card, cwd) {
     if (t) { card.tokens = t; measured.push("tokens"); }
   }
   if (measured.length) card.measured = measured;
-  if (since) { try { fs.unlinkSync(preflightPath); } catch { /* already gone */ } }
 }
 
 async function makeReceipt(input, cwd = process.cwd()) {
@@ -485,7 +527,7 @@ async function preflight(a) {
     if (!key) throw new Error("scope me uses only your own receipts, which needs a device key. Anonymous cards are not linked to you. Set one up with: npx ondorio key setup");
     q.set("scope", "me");
   }
-  if (MODE !== "off") { try { writeJSON(preflightPath, { t: now() }); } catch { /* optional timing hint */ } } // sending the key also lets the server time the task
+  if (MODE !== "off") { try { notePreflight(); } catch { /* optional timing hint */ } } // sending the key also lets the server time the task
   const r = await http("GET", "/v1/preflight?" + q, null, key);
   const mine = yourHistory(a, r);
   if (mine) r.your_history = mine;

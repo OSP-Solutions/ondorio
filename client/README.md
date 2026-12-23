@@ -44,7 +44,7 @@ Listed in the official MCP Registry as `com.ondorio/ondorio`. No install? Ondori
 - `ONDORIO_MODE=off` shares nothing (default `cards`)
 - `ONDORIO_KEY` uses this device key instead of `~/.config/ondorio/device.json`
 - `ONDORIO_API` points at a self-hosted server (default `https://ondorio.com`)
-- `ONDORIO_NO_USAGE=1` stops the client reading token counts (numbers only) from the local Claude Code session log. By default it measures duration (preflight to receipt) and, in Claude Code, token usage for the task, so you never have to report them
+- `ONDORIO_NO_USAGE=1` stops the client reading token counts (numbers only) from the local Claude Code session log. By default it measures duration (this session's preflight to its receipt) and, in Claude Code, token usage for the task, so you never have to report them
 
 ## Trust
 
