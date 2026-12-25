@@ -48,6 +48,9 @@ func (s *Server) newFeedbackURL(receiptID string) string {
 // receiptExtra is the body of a receipt response shared by REST and MCP.
 func (s *Server) receiptExtra(id string, c *Card) map[string]any {
 	x := map[string]any{"receipt_id": id, "outcome_reporting": "optional; ondorio_outcome (POST /v1/outcomes) accepts observed results for this receipt_id"}
+	if c.setAside != "" {
+		x["set_aside"] = c.setAside // kept, not counted
+	}
 	if len(c.droppedTags) > 0 {
 		x["dropped_tags"] = c.droppedTags // not in the taxonomy (see /v1/taxonomy); the card was recorded without them
 	}
@@ -57,7 +60,7 @@ func (s *Server) receiptExtra(id string, c *Card) map[string]any {
 	if c.Variant == variantGeneral {
 		if u := s.newFeedbackURL(id); u != "" {
 			x["feedback_url"] = u
-			x["feedback_note"] = "Optional link the user can open within 7 days to rate this output. It works only for this receipt and asks for no text."
+			x["feedback_note"] = "Optional link for the person to open within 7 days to rate this output; do not open or submit it yourself. It works only for this receipt and asks for no text."
 		}
 	}
 	return x

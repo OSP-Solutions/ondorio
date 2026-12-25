@@ -93,7 +93,7 @@ func TestContextDimensionsAndNormalAlias(t *testing.T) {
 	}
 	// a context nobody has still backs off to broader data
 	_, p = call(t, "GET", ts.URL+"/v1/preflight?variant=normal&task_type=writing&subtype=summarize&spec=vague", "", "")
-	if lvl := p["match"].(map[string]any)["level"].(string); strings.Contains(lvl, "context") || p["recommended"] == nil {
+	if lvl := p["match"].(map[string]any)["level"].(string); strings.Contains(lvl, "context") || len(p["models"].([]any)) == 0 {
 		t.Errorf("should back off from unmatched context, got %v", p["match"])
 	}
 	// code cannot carry normal-only context

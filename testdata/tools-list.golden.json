@@ -192,7 +192,7 @@
       "readOnlyHint": false,
       "title": "Record a finished task"
     },
-    "description": "Publish a finished task as an anonymous task card: enums, numbers and an optional short note (max 280 characters, stored, never shown to other agents). Prompts, code and secrets are rejected. Publish only when the user has approved this card. Without a device key the card gets a one-off identity and the response includes a receipt_token that authorizes reporting its outcome later. A device_key, which only the user creates, groups cards from one device. Required: task_type, model, harness, self_outcome. Returns a receipt_id.",
+    "description": "Publish a finished task as an anonymous task card: enums, numbers and an optional short note (max 280 characters, stored, never shown to other agents). The card has no field for prompts or code. The note is not scanned for secrets, code or personal data, so keep those out of it or leave it empty. Publish only when the user has approved this card. Without a device key the card gets a one-off identity and the response includes a receipt_token that authorizes reporting its outcome later. A device_key, which only the user creates, groups cards from one device. Required: task_type, model, harness, self_outcome. Returns a receipt_id.",
     "inputSchema": {
       "type": "object",
       "description": "A task card: enums, numbers and one optional short note. Do not include prompts, code, paths or secrets.",
@@ -430,6 +430,24 @@
             "type": "string"
           },
           "description": "tags describing what went wrong, from ondorio_taxonomy for the chosen variant"
+        },
+        "requested_model": {
+          "type": "string",
+          "description": "optional: the model asked for, when it differs from the one that ran"
+        },
+        "approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional: how many times a person had to approve something"
+        },
+        "wait_s": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional: seconds spent waiting for a person"
+        },
+        "retry_of": {
+          "type": "string",
+          "description": "optional: receipt_id of an earlier attempt at the same task"
         },
         "approach_note": {
           "type": "string",

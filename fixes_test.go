@@ -59,7 +59,7 @@ func TestScoringChoices(t *testing.T) {
 		"CI passed, merge unknown":  {recRow{ci: &yes}, true},
 		"partial stays not-success": {recRow{self: "partial"}, false},
 	} {
-		if got, _, _ := evaluate(&c.r); got != c.want {
+		if got, _, _ := evaluate(&c.r); (got == 1) != c.want {
 			t.Errorf("%s: success = %v, want %v", name, got, c.want)
 		}
 	}
@@ -67,7 +67,7 @@ func TestScoringChoices(t *testing.T) {
 
 func TestUnknownCostIsNotWithinABudget(t *testing.T) {
 	cost := 0.5
-	rec, _ := pickRecommended([]ModelRow{{Model: "unpriced", Success: 1, CILo: 0.9, CIHi: 1}, {Model: "priced", Success: 1, CILo: 0.5, CIHi: 1, CostP50: &cost}}, 1)
+	rec, _ := pickRecommended([]ModelRow{{Model: "unpriced", Success: 1, CILo: 0.9, CIHi: 1}, {Model: "priced", N: 3, Success: 1, CILo: 0.5, CIHi: 1, CostP50: &cost}}, 1)
 	if rec != "priced" {
 		t.Errorf("recommended %v, want priced", rec)
 	}

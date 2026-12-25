@@ -73,3 +73,10 @@ test("the outcome payload carries committed plus whatever git proved", () => {
   assert.deepEqual(outcomeFor({}), { source: "client", committed: true });
   assert.deepEqual(outcomeFor({ surv: { survived_7d: true, rewritten: 0.1 } }), { source: "client", committed: true, survived_7d: true, rewritten: 0.1 });
 });
+
+test("work undone by hand, with no revert message, did not survive", () => {
+  const r = repo(); r.commit("a.txt", ["base"], 30);
+  const sha = r.commit("a.txt", ["base", ...ten], 20);
+  r.commit("a.txt", ["base"], 18);
+  assert.equal(survivalEvidence(r.dir, [sha], { now: NOW }).survived_7d, false);
+});

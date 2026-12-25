@@ -66,15 +66,27 @@ for (const variant of ["code", "normal"]) {
   });
 }
 
-test("a card the server may have stored, or rejected, is not queued", async () => {
-  for (const status of [400, 500]) {
-    const { repo, env } = setup();
-    const { srv, url } = await server(status);
-    try {
-      assert.equal((await run(["receipt"], repo, { ...env, ONDORIO_API: url }, card("code"))).code, 1);
-      assert.ok(!fs.existsSync(path.join(repo, ".git", "ondorio", "pending.json")));
-    } finally { srv.close(); }
-  }
+test("a rejected card is not queued", async () => {
+  const { repo, env } = setup();
+  const { srv, url } = await server(400);
+  try {
+    assert.equal((await run(["receipt"], repo, { ...env, ONDORIO_API: url }, card("code"))).code, 1);
+    assert.ok(!fs.existsSync(path.join(repo, ".git", "ondorio", "pending.json")));
+  } finally { srv.close(); }
+});
+
+test("a card the server may have stored is queued and resent with the same client_id", async () => {
+  const { repo, env } = setup();
+  const failing = await server(500);
+  try {
+    assert.equal(json(await run(["receipt"], repo, { ...env, ONDORIO_API: failing.url }, card("code"))).queued, true);
+  } finally { failing.srv.close(); }
+  const { srv, seen, url } = await server();
+  try {
+    await run(["settle"], repo, { ...env, ONDORIO_API: url });
+    assert.equal(seen.receipts.length, 1);
+    assert.match(JSON.stringify(seen.receipts[0]), /"client_id":"[0-9a-f]{32}"/);
+  } finally { srv.close(); }
 });
 
 test("a settle that finds another one running sends nothing", async () => {

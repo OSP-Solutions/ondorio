@@ -1,6 +1,6 @@
 # Releasing and publishing
 
-Everything needed to ship a version. Use `scripts/ship.sh` (`test`, `bump`, `deploy`, `publish`, `check`) instead of running the steps by hand; the sections below explain what it does.
+Everything needed to ship a version. Use `scripts/ship.sh` (`test`, `bump`, `deploy`, `publish`, `check`) instead of running the steps by hand; the sections below explain what it does. Before a release, rename "Unreleased" in [CHANGELOG.md](../CHANGELOG.md) to the new version and date.
 
 ---
 

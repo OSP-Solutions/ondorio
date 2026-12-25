@@ -59,6 +59,7 @@
   });
   $("f-variant").addEventListener("change", function () { loadTax().then(function () { syncClass($("f-variant").value, "", ""); }); });
   $("f-task").addEventListener("change", function () { syncClass($("f-variant").value, $("f-task").value, ""); });
+  var fromReportLink = false;
   // Deep link from the State page: /try?variant=code&task=refactor opens step 2 with that kind of task selected.
   (function () {
     var q = new URLSearchParams(location.search), v = q.get("variant"), t = q.get("task");
@@ -66,6 +67,7 @@
     loadTax().then(function (x) {
       if (!x.variants[v] || x.variants[v].task_types.indexOf(t) < 0) return;
       unlock();
+      fromReportLink = true;
       $("f-variant").value = v;
       syncClass(v, t, "");
       $("suggest").textContent = "Pre-selected from the State page: " + t.replace(/-/g, " ") + ". Change it below if that is wrong.";
@@ -126,6 +128,7 @@
     }
     var variant = $("f-variant").value;
     var card = { v: 2, variant: variant, task_type: $("f-task").value, model: model, harness: $("f-tool").value, self_outcome: $("f-result").value, size: SIZE[$("f-size").value] || "M" };
+    if (fromReportLink) card.prompted_by = "report_link";
     if ($("f-sub").value) card.subtype = $("f-sub").value;
     if (variant === "code") card.stack = ["unknown"];
     var mins = parseFloat($("f-mins").value);

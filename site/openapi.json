@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.7.4",
+    "version": "0.7.5",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
@@ -122,6 +122,32 @@
           "occurred_at": {
             "type": "string",
             "description": "optional RFC 3339 time the work happened, for importing past sessions (at most 400 days back)"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "optional random id (16 to 64 characters) made once per card; sending the same card again with it returns the first receipt_id"
+          },
+          "requested_model": {
+            "type": "string",
+            "description": "optional: the model asked for, when it differs from the one that ran"
+          },
+          "approvals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "wait_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "seconds spent waiting for a person"
+          },
+          "retry_of": {
+            "type": "string",
+            "description": "receipt_id of an earlier attempt at the same task"
+          },
+          "prompted_by": {
+            "enum": [
+              "report_link"
+            ]
           },
           "repo_hash": {
             "type": "string",

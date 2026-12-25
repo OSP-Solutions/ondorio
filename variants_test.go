@@ -61,8 +61,8 @@ func TestPreflightGetsMorePreciseAndFallsBack(t *testing.T) {
 		if mt == nil {
 			return "", ""
 		}
-		rec, _ := m["recommended"].(string)
-		return mt["level"].(string), rec
+		top, _ := m["models"].([]any)[0].(map[string]any)["model"].(string)
+		return mt["level"].(string), top
 	}
 	if lv, rec := level("variant=code&task_type=refactor&subtype=extract-or-split&files=2-3&stack=go"); lv != "task+subtype+stack+scope" || rec != "model-a" {
 		t.Fatalf("exact match: %q %q", lv, rec)

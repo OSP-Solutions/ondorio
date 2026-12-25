@@ -64,7 +64,7 @@ npx ondorio init            # the same without the session-start hook (any other
 <tr><th scope="row"><code>n_independent</code></th><td>How many unrelated contributors: the smaller of the distinct repositories and the distinct devices behind the reports, so one device reporting from many repositories counts as one voice. Repository hashes are salted per key, so different devices on one repository count separately unless they share a key. Influence is capped as well.</td></tr>
 <tr><th scope="row"><code>as_of</code>, <code>median_age_days</code></th><td>Date of the newest report behind a model row and the median age of its reports. Old evidence is still shown, but you can see it is old.</td></tr>
 <tr><th scope="row"><code>edited_p50</code>, <code>reuse_rate</code></th><td>Normal mode: median share of the output people changed by hand, and how often it was reused.</td></tr>
-<tr><th scope="row"><code>recommended</code></th><td>The top model, only when it is not tied with another. Empty means no clear winner.</td></tr></tbody></table></section>
+<tr><th scope="row"><code>recommended</code></th><td>The top model, only when it has at least 3 reports and is clearly ahead. Empty means none, and <code>recommendation_note</code> says why.</td></tr></tbody></table></section>
 <section aria-labelledby="s4"><h2 id="s4">Commands</h2>
 <table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>npx ondorio init [--hooks]</code></td><td>Wire up the MCP server and agent instructions.</td></tr>

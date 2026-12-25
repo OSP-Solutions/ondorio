@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"time"
@@ -22,7 +23,14 @@ const (
 	halfLifeDays = 45.0
 )
 
-func evaluate(r *recRow) (success bool, weight float64, verified bool) {
+// rulesVersion dates the scoring rules below, so a kept answer can be told apart from one computed under later rules.
+const rulesVersion = "2026-12-25"
+
+// recMinReports is how many reports a model needs before it can be recommended.
+const recMinReports = 3
+
+// evaluate scores one receipt: 1 success, 0.5 partial (bare self-report only), 0 failure.
+func evaluate(r *recRow) (score float64, weight float64, verified bool) {
 	w := wAgent
 	switch {
 	case r.client:
@@ -35,23 +43,33 @@ func evaluate(r *recRow) (success bool, weight float64, verified bool) {
 		// an accepted output stays accepted when it was not reused; reuse decides only when nothing says whether it was accepted
 		used := r.accepted != nil && *r.accepted || r.accepted == nil && *r.reused
 		ok := used && (r.edited == nil || *r.edited < 0.5)
-		return ok, w, r.client
+		return b2f(ok), w, r.client
 	case r.ci != nil && !*r.ci: // failed CI outranks survival: broken work that stayed in the tree is not a success
-		return false, w, r.client
+		return 0, w, r.client
 	case r.surv != nil:
 		ok := *r.surv && (r.rewritten == nil || *r.rewritten < 0.5)
-		return ok, w, r.client
+		return b2f(ok), w, r.client
 	case r.committed != nil && !*r.committed:
-		return false, w, r.client
+		return 0, w, r.client
 	case r.pr != nil && !*r.pr && r.ci != nil: // passing checks on a change that was not merged are not a success
-		return false, w, r.client
+		return 0, w, r.client
 	case (r.pr != nil && *r.pr) || (r.ci != nil && *r.ci):
-		return true, w, r.client
+		return 1, w, r.client
 	}
 	if r.self == "unknown" { // no evidence either way: a data point for cost and duration, never for success
-		return false, 0, false
+		return 0, 0, false
 	}
-	return r.self == "success", wSelf, false
+	if r.self == "partial" {
+		return 0.5, wSelf, false
+	}
+	return b2f(r.self == "success"), wSelf, false
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 type ModelRow struct {
@@ -73,12 +91,24 @@ type ModelRow struct {
 	AsOf         string   `json:"as_of"`                // date of the newest attempt behind this row
 	MedianAgeD   int      `json:"median_age_days"`      // median age of the attempts behind this row
 	WithinBudget *bool    `json:"within_budget,omitempty"`
+	// what the figures above rest on
+	NVerifiedOK   int     `json:"n_verified_success"` // client-checked receipts that succeeded; n_verified minus this failed
+	VerifiedShare float64 `json:"verified_share"`     // share of effective_n that is client-checked
+	NImported     int     `json:"n_imported"`         // imported history among n
+	NUnknown      int     `json:"n_unknown"`          // no outcome known: in n, not in success
+	NProvisional  int     `json:"n_provisional"`      // counted as survived, rewrite share not yet measured
+	CostN         int     `json:"cost_n"`             // reports behind cost_p50_usd
+	DurationN     int     `json:"duration_n"`         // reports behind duration_p50_s
+	Freshness     string  `json:"freshness"`          // newest report: fresh (14 days), aging (60 days) or stale; independent of confidence
 }
 
 type TagRow struct {
 	Tag  string `json:"tag"`
 	Desc string `json:"desc"`
 	N    int    `json:"n_independent"`
+	// approaches only: receipts carrying the tag with a known outcome, and how many of them succeeded
+	Attempts  int `json:"attempts,omitempty"`
+	Succeeded int `json:"succeeded,omitempty"`
 }
 
 type Agg struct {
@@ -145,6 +175,9 @@ type acc struct {
 	reuseN, reuseYes int
 	newest           int64
 	ages             []float64 // days since each attempt was recorded
+
+	nvOK, imported, unknown, provisional int
+	vsum                                 float64 // weight that is client-checked
 }
 
 // aggOpts tunes aggregateWith. GroupBy is "" or "model" (one row per model) or "stack" (one row per stack token).
@@ -170,13 +203,15 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 	groups := map[string]*acc{}
 	tagInd := map[bool]map[string]*pairSet{true: {}, false: {}}
 	a := Agg{Receipts: len(rows)}
+	tried, won := map[string]int{}, map[string]int{}
 	now := o.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
 	for i := range rows {
 		r := &rows[i]
-		ok, w, ver := evaluate(r)
+		score, w, ver := evaluate(r)
+		ok := score >= 1
 		baseW := w // tag eligibility uses the evidence quality, not the contributor's reputation
 		rw, counts := rep(r.dev)
 		tagOK, indepKey := counts, r.indep
@@ -215,6 +250,18 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 			m.n++
 			if ver {
 				m.nv++
+				if ok {
+					m.nvOK++
+				}
+			}
+			if r.imported {
+				m.imported++
+			}
+			if baseW == 0 {
+				m.unknown++
+			}
+			if r.surv != nil && *r.surv && r.rewritten == nil {
+				m.provisional++
 			}
 			kw := w
 			if room := contribCap - m.contrib[indepKey]; kw > room { // one repo/device cannot dominate a tally
@@ -222,8 +269,9 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 			}
 			m.contrib[indepKey] += kw
 			m.wsum += kw
-			if ok {
-				m.ssum += kw
+			m.ssum += kw * score
+			if ver {
+				m.vsum += kw
 			}
 			if r.ts > m.newest {
 				m.newest = r.ts
@@ -249,6 +297,14 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 				m.reuseN++
 				if *r.reused {
 					m.reuseYes++
+				}
+			}
+		}
+		if baseW > 0 && tagOK && r.derived != "ondorio" {
+			for _, t := range uniq(r.approach) {
+				tried[t]++
+				if ok {
+					won[t]++
 				}
 			}
 		}
@@ -282,6 +338,10 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 		}
 		row.AsOf = time.Unix(m.newest, 0).UTC().Format("2006-01-02")
 		row.MedianAgeD = int(median(m.ages))
+		row.NVerifiedOK, row.NImported, row.NUnknown, row.NProvisional = m.nvOK, m.imported, m.unknown, m.provisional
+		row.VerifiedShare = r3(m.vsum / m.wsum)
+		row.CostN, row.DurationN = len(m.costs), len(m.durs)
+		row.Freshness = freshness(now.Unix() - m.newest)
 		if len(m.costs) > 0 {
 			c := r3(median(m.costs))
 			row.CostP50 = &c
@@ -319,6 +379,9 @@ func aggregateWith(rows []recRow, minN int, variant string, rep func(dev string)
 	})
 	a.Approaches = topTags(tagInd[true], approachFor(variant), minN)
 	a.Pitfalls = topTags(tagInd[false], failuresFor(variant), minN)
+	for i := range a.Approaches {
+		a.Approaches[i].Attempts, a.Approaches[i].Succeeded = tried[a.Approaches[i].Tag], won[a.Approaches[i].Tag]
+	}
 	return a
 }
 
@@ -343,16 +406,32 @@ func pickRecommended(models []ModelRow, budget float64) (rec any, note string) {
 	switch {
 	case len(cand) == 0:
 		return nil, "no model with enough evidence has a known cost within the budget"
-	case len(cand) == 1:
+	case cand[0].N < recMinReports:
+		return nil, fmt.Sprintf("the leading model has fewer than %d reports, too few to recommend it", recMinReports)
+	case len(cand) == 1 && cand[0].Success <= 0.5:
 		// nothing to compare it with, so it must at least succeed more often than not
-		if cand[0].Success <= 0.5 {
-			return nil, "only one model has results, and it has not succeeded more often than not, so it is not recommended"
-		}
-		return cand[0].Model, ""
-	case cand[0].CILo > cand[1].CIHi:
-		return cand[0].Model, ""
+		return nil, "only one model has results, and it has not succeeded more often than not, so it is not recommended"
 	}
-	return nil, "no clear winner yet: the confidence intervals of the top models overlap, so more reports are needed before one is recommended"
+	// the runner-up always has to be beaten; further models only once they have enough reports to mean something
+	for i, m := range cand[1:] {
+		if (i == 0 || m.N >= recMinReports) && cand[0].CILo <= m.CIHi {
+			return nil, "no clear winner yet: the confidence intervals of the top models overlap, so more reports are needed before one is recommended"
+		}
+	}
+	if len(cand) == 1 && len(models) > 1 {
+		return cand[0].Model, "it is the only model with a known cost within the budget, so it was not compared with the others"
+	}
+	return cand[0].Model, ""
+}
+
+func freshness(ageSeconds int64) string {
+	switch days := ageSeconds / 86400; {
+	case days <= 14:
+		return "fresh"
+	case days <= 60:
+		return "aging"
+	}
+	return "stale"
 }
 
 func topTags(src map[string]*pairSet, desc map[string]string, minN int) []TagRow {

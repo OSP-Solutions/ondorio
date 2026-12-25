@@ -154,12 +154,15 @@ function savePending(r, v) {
 const cannotWrite = (file, err) => `cannot write ${file} (${err.code || err.message})`;
 
 // ---------- receipts that never reached the server ----------
-// Kept locally and sent by the next settle. Only failures where the server cannot have stored the card are queued: the API has
-// no retry id, so resending after a timeout or a 500 could count the same work twice.
+// Kept locally and sent by the next settle. A card with a client_id is safe to send again after a timeout or a server error, since
+// the server stores it once. Cards queued by older versions have none, so only failures where nothing can have arrived are retried.
 const unsentPath = path.join(path.dirname(cfgPath), "unsent.json"); // normal-mode cards: they belong to no repository
 const lockPath = path.join(path.dirname(cfgPath), "settle.lock");
 const UNDELIVERED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH", "EADDRNOTAVAIL", "EPERM", "EACCES", "UND_ERR_CONNECT_TIMEOUT"]);
 const undelivered = (err) => (err.status ? [429, 502, 503].includes(err.status) : UNDELIVERED.has(err.cause?.code || err.cause?.errors?.[0]?.code));
+// no answer, or the server failed: the card may or may not have arrived
+const unanswered = (err) => !err.status || err.status >= 500;
+const retryable = (card, err) => undelivered(err) || Boolean(card.client_id) && unanswered(err);
 const UNSENT_MAX_AGE = 30 * DAY;
 const entryId = (e) => e.receipt_id || e.local;
 const queuedEntry = (card, extra) => ({ local: "q_" + randomBytes(8).toString("hex"), ts: now(), card: { occurred_at: new Date().toISOString(), ...card }, reported: {}, ...extra });
@@ -185,8 +188,8 @@ function lock() {
 
 // Sends one queued card. True: it now has a receipt_id. False: still unsent (or dropped, marked done and counted).
 async function deliver(e, key, state) {
-  const drop = () => { e.done = true; state.dropped++; };
-  if (now() - e.ts > UNSENT_MAX_AGE) { drop(); return false; }
+  const drop = (why) => { e.done = true; state.dropped++; state.why.add(why); };
+  if (now() - e.ts > UNSENT_MAX_AGE) { drop("older than 30 days"); return false; }
   if (state.offline) return false;
   try {
     const res = await http("POST", "/v1/receipts", e.card, key);
@@ -198,8 +201,8 @@ async function deliver(e, key, state) {
     return true;
   } catch (err) {
     // a refused key can be fixed and the card sent later; a rejected card, or a send that may have arrived, is not repeated
-    if (undelivered(err)) state.offline = true;
-    else if (err.status !== 401 && err.status !== 403) drop();
+    if (retryable(e.card, err)) state.offline = true;
+    else if (err.status !== 401 && err.status !== 403) drop(err.status ? `refused: ${err.message}` : "may already have arrived");
     return false;
   }
 }
@@ -362,7 +365,7 @@ async function makeReceipt(input, cwd = process.cwd()) {
   const d = await device();
   const inRepo = git(["rev-parse", "--show-toplevel"], cwd) !== null;
   const variant = input.variant || (inRepo ? "code" : "normal");
-  const card = { ...input, v: 2, variant };
+  const card = { ...input, v: 2, variant, client_id: randomBytes(16).toString("hex") };
   delete card.device_key;
   if (variant === "code") {
     // classify locally, from git; anything the agent passed explicitly wins
@@ -390,7 +393,7 @@ async function makeReceipt(input, cwd = process.cwd()) {
   let res;
   try { res = await http("POST", "/v1/receipts", card, d.key); }
   catch (err) {
-    if (!undelivered(err)) throw err;
+    if (!retryable(card, err)) throw err;
     const list = work ? loadPending(r) : readJSON(unsentPath, []);
     list.push(queuedEntry(card, work));
     try { if (work) savePending(r, list); else writeJSON(unsentPath, list); }
@@ -398,6 +401,7 @@ async function makeReceipt(input, cwd = process.cwd()) {
     return { queued: true, variant, pending: list.length, note: QUEUED_NOTE };
   }
   rememberToken(res.receipt_id, res.receipt_token);
+  if (res.set_aside) return { receipt_id: res.receipt_id, set_aside: res.set_aside, note: "the server already has two identical cards from the last 24 hours, so this one is kept but not counted" };
   if (!work) return { receipt_id: res.receipt_id, variant, note: "report the result later with ondorio_outcome (accepted, edited, reused)" };
   const entry = { receipt_id: res.receipt_id, ts: now(), reported: {}, ...work, ...(res.receipt_token ? { token: res.receipt_token } : {}) };
   if (nothingToCheck(entry)) return { receipt_id: res.receipt_id, note: "no uncommitted changes and no commit just before this receipt, so there is nothing in git to check" };
@@ -491,7 +495,7 @@ async function settle(cwd = process.cwd(), { quiet = false } = {}) {
 
 async function settleLocked(r, quiet) {
   const d = await device();
-  const state = { offline: false, sent: 0, dropped: 0, noGh: false, notes: [] };
+  const state = { offline: false, sent: 0, dropped: 0, why: new Set(), noGh: false, notes: [] };
 
   const unsent = readJSON(unsentPath, []);
   const unsentSeen = new Set(unsent.map(entryId));
@@ -550,7 +554,7 @@ async function settleLocked(r, quiet) {
   }
   const rest = list.filter((e) => !e.done);
   if (list.length) save();
-  if (state.dropped) state.notes.push(`${state.dropped} unsent card(s) were given up on (over 30 days old, refused by the server, or possibly already received) and will not be sent.`);
+  if (state.dropped) state.notes.push(`${state.dropped} unsent card(s) were given up on and will not be sent: ${[...state.why].join("; ")}.`);
   if (state.noGh && !quiet) {
     const marker = path.join(path.dirname(pendingFiles(r)[0]), "gh-noted");
     if (!fs.existsSync(marker)) { state.notes.push(NO_GH_NOTE); try { fs.mkdirSync(path.dirname(marker), { recursive: true }); fs.writeFileSync(marker, ""); } catch { /* said again next time */ } }
@@ -707,7 +711,7 @@ const TOOLS = [
   { name: "ondorio_preflight", title: "Look up what worked", annotations: ann("Look up what worked", true, true, true), description: "Look up which models and approaches tended to succeed on similar work. Useful before starting a substantial task. variant=code for coding (verified by git/CI), variant=normal for prompts and other tasks. Give task_type and, if known, subtype and scope; the answer says how specific the match was and how old the evidence is. Returns structured data only.",
     inputSchema: { type: "object", description: "Describe the task you are about to do; more fields give a more specific match.", properties: { variant: { type: "string", enum: ["code", "normal"], description: "code = coding work; normal = prompts and non-code tasks" }, task_type: { type: "string", description: TASK_TYPE }, subtype: { type: "string", description: "kind of work within task_type, see https://ondorio.com/v1/taxonomy" }, stack: { type: "array", items: { type: "string" }, description: "optional languages/frameworks or tools, lowercase, e.g. go, nextjs" }, size: { type: "string", enum: ["S", "M", "L", "XL"], description: "optional overall task size" }, files: FILES, loc: LOC, ...CTX, scope: { type: "string", enum: ["global", "me"], description: "global (default) uses all reports; me uses only your own receipts and needs the optional device key" }, budget_usd: { type: "number", minimum: 0, description: "optional: spending limit in US dollars" }, period: { type: "string", enum: ["7d", "30d", "90d", "all"], description: "optional: only use receipts from this long ago (default all; older evidence already counts less)" } }, required: ["task_type"], additionalProperties: false } },
   { name: "ondorio_receipt", title: "Record a finished task", annotations: ann("Record a finished task", false, false, true), description: "Record a finished task as a structured task card: enums, numbers and an optional short note (max 280 characters, stored, never shown to other agents). Do not include code or prompts. Cards are anonymous unless the user set up an optional device key; neither identifies a person. For code, scope and subtype are derived locally from git unless you pass them. Each call creates a new receipt and returns a receipt_id. Tags: see https://ondorio.com/v1/taxonomy",
-    inputSchema: { type: "object", description: "A task card: enums, numbers and one optional short note. Do not include prompts, code, paths or secrets.", properties: { variant: { type: "string", enum: ["code", "normal"], description: "code = coding work; normal = prompts and non-code tasks" }, task_type: { type: "string", description: TASK_TYPE }, subtype: { type: "string", description: "finer class of work within task_type, from https://ondorio.com/v1/taxonomy" }, scope: SCOPE_SCHEMA, stack: { type: "array", items: { type: "string" }, description: "languages/frameworks or tools, lowercase" }, size: { type: "string", enum: ["S", "M", "L", "XL"], description: "overall task size; derived from scope when omitted" }, model: { type: "string", description: "the model id that did the work, e.g. claude-sonnet-5-5" }, harness: { type: "string", description: "the tool or client the model ran in, e.g. claude-code, cursor, chatgpt" }, tokens: { type: "object", description: "optional: your own token usage if you can see it; omit if unknown", properties: { in: { type: "integer", minimum: 0, description: "input tokens" }, out: { type: "integer", minimum: 0, description: "output tokens" }, cached: { type: "integer", minimum: 0, description: "tokens read from cache" } } }, duration_s: { type: "integer", minimum: 0, description: "optional: seconds the task took; measured automatically when omitted" }, cost_usd_est: { type: "number", minimum: 0, description: "optional: estimated cost in US dollars" }, derived_from: { type: "string", enum: ["own", "ondorio", "docs", "other"], description: "optional: where the approach came from; use ondorio if you followed a preflight recommendation" }, approach: { type: "array", items: { type: "string" }, description: "tags describing how the work was done, from the taxonomy" }, failure_tags: { type: "array", items: { type: "string" }, description: "tags describing what went wrong, from the taxonomy" }, self_outcome: { type: "string", enum: ["success", "partial", "fail", "unknown"], description: "your own judgement of how it went; unknown carries no weight" } }, required: ["task_type", "model", "harness", "self_outcome"], additionalProperties: false } },
+    inputSchema: { type: "object", description: "A task card: enums, numbers and one optional short note. Do not include prompts, code, paths or secrets.", properties: { variant: { type: "string", enum: ["code", "normal"], description: "code = coding work; normal = prompts and non-code tasks" }, task_type: { type: "string", description: TASK_TYPE }, subtype: { type: "string", description: "finer class of work within task_type, from https://ondorio.com/v1/taxonomy" }, scope: SCOPE_SCHEMA, stack: { type: "array", items: { type: "string" }, description: "languages/frameworks or tools, lowercase" }, size: { type: "string", enum: ["S", "M", "L", "XL"], description: "overall task size; derived from scope when omitted" }, model: { type: "string", description: "the model id that did the work, e.g. claude-sonnet-5-5" }, harness: { type: "string", description: "the tool or client the model ran in, e.g. claude-code, cursor, chatgpt" }, tokens: { type: "object", description: "optional: your own token usage if you can see it; omit if unknown", properties: { in: { type: "integer", minimum: 0, description: "input tokens" }, out: { type: "integer", minimum: 0, description: "output tokens" }, cached: { type: "integer", minimum: 0, description: "tokens read from cache" } } }, duration_s: { type: "integer", minimum: 0, description: "optional: seconds the task took; measured automatically when omitted" }, cost_usd_est: { type: "number", minimum: 0, description: "optional: estimated cost in US dollars" }, derived_from: { type: "string", enum: ["own", "ondorio", "docs", "other"], description: "optional: where the approach came from; use ondorio if you followed a preflight recommendation" }, approach: { type: "array", items: { type: "string" }, description: "tags describing how the work was done, from the taxonomy" }, failure_tags: { type: "array", items: { type: "string" }, description: "tags describing what went wrong, from the taxonomy" }, self_outcome: { type: "string", enum: ["success", "partial", "fail", "unknown"], description: "your own judgement of how it went; unknown carries no weight" }, requested_model: { type: "string", description: "optional: the model asked for, when it differs from the one that ran" }, approvals: { type: "integer", minimum: 0, description: "optional: how many times a person had to approve something" }, wait_s: { type: "integer", minimum: 0, description: "optional: seconds spent waiting for a person" }, retry_of: { type: "string", description: "optional: receipt_id of an earlier attempt at the same task" } }, required: ["task_type", "model", "harness", "self_outcome"], additionalProperties: false } },
   { name: "ondorio_outcome", title: "Report what happened", annotations: ann("Report what happened", false, true, true), description: "Report what happened to an earlier receipt. Mainly for variant normal (accepted, edited share 0-1, reused). Code receipts are verified automatically by ondorio_settle. Only report what you actually observed.",
     inputSchema: { type: "object", description: "What happened to an earlier receipt. Send at least one signal.", properties: { receipt_id: { type: "string", description: "the receipt_id returned by ondorio_receipt" }, accepted: { type: "boolean", description: "normal: the output was used" }, edited: { type: "number", minimum: 0, maximum: 1, description: "normal: share of the output changed by hand, 0 to 1" }, reused: { type: "boolean", description: "normal: the output was used again later" }, committed: { type: "boolean", description: "code: the work was committed" }, ci_passed: { type: "boolean", description: "code: CI passed on it" }, pr_merged: { type: "boolean", description: "code: the pull request was merged" }, survived_7d: { type: "boolean", description: "code: the change was still in place after seven days" } }, required: ["receipt_id"], additionalProperties: false } },
   { name: "ondorio_me", title: "List my receipts", annotations: ann("List my receipts", true, true, true), description: "List your own receipts: which count toward results and which are still waiting for an outcome (pending). Use pending_only to find receipts you have not reported on, then report each with ondorio_outcome. Shows only your own data. Read-only.",

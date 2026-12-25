@@ -36,7 +36,7 @@ var reNoteFlags = regexp.MustCompile(`(?i)(ignore (all |any )?(previous|prior|ab
 // fingerprint identifies a card's content (not its note) for duplicate detection.
 func fingerprint(c *Card) string {
 	cp := *c
-	cp.ApproachNote = ""
+	cp.ApproachNote, cp.ClientID = "", ""
 	b, _ := json.Marshal(cp)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])

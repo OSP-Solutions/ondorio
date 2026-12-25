@@ -98,8 +98,8 @@ function mainRefs(cwd) {
 // How much of what the session added was still attributed to it when the change was two weeks old (git blame at that snapshot).
 // Deletions alone would overstate a rewrite in files that other people keep editing: they count every removed line, not only the session's.
 // Returns the share of added lines no longer attributed to the session's commits, or null when blame cannot answer.
-function blameLoss(cwd, shas, times, ref) {
-  const snap = git(cwd, ["rev-list", "-1", `--before=@${Math.max(...times) + 14 * DAY_S}`, ref]);
+function blameLoss(cwd, shas, times, ref, days = 14) {
+  const snap = git(cwd, ["rev-list", "-1", `--before=@${Math.max(...times) + days * DAY_S}`, ref]);
   if (!snap || shas.some((sha) => git(cwd, ["merge-base", "--is-ancestor", sha, snap]) === null)) return null; // merged only later
   const mine = new Set(shas.map((s) => s.toLowerCase()));
   const perFile = new Map(); let added = 0;
@@ -132,8 +132,12 @@ export function survivalEvidence(cwd, shas, { now = Date.now() } = {}) {
   const reverted = shas.some((sha) => refs.some((r) => (git(cwd, ["log", "--format=%H", "--fixed-strings", "--grep=This reverts commit " + sha, r]) || "") !== ""));
   const out = {};
   if (reverted) out.survived_7d = false;
-  else if (shas.every((sha) => refs.some((r) => on(sha, r)))) out.survived_7d = true;
-  else return out;
+  else if (shas.every((sha) => refs.some((r) => on(sha, r)))) {
+    // undone by hand: no revert message, but by day seven almost none of the added lines are left
+    const ref = refs.find((r) => shas.every((sha) => on(sha, r)));
+    const gone = ref ? blameLoss(cwd, shas, times, ref, 7) : null;
+    out.survived_7d = !(gone !== null && gone >= 0.9);
+  } else return out;
   if (out.survived_7d && nowS - newest >= 14 * DAY_S) {
     const ref = refs.find((r) => shas.every((sha) => on(sha, r)));
     const lost = ref ? blameLoss(cwd, shas, times, ref) : null;

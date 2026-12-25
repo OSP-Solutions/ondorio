@@ -5,3 +5,6 @@
 - At the start of each session, call `ondorio_settle` to report what happened to earlier work.
 - If the ondorio tools are not in your tool list, the MCP server is not connected: see https://ondorio.com/connect (or the plain HTTP version at https://ondorio.com/llms.txt). Do not invent results.
 <!-- ondorio:end -->
+
+## Changelog
+- Record every user-visible change in CHANGELOG.md, in plain words, under "Unreleased".

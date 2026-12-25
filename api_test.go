@@ -81,6 +81,10 @@ func TestFullLoop(t *testing.T) {
 			t.Fatalf("outcome %d %v", code, m)
 		}
 	}
+	// a third report: a model is only recommended from three
+	if code, m := call(t, "POST", ts.URL+"/v1/receipts", register(t, ts.URL), card); code != 201 {
+		t.Fatalf("third receipt %d %v", code, m)
+	}
 	code, m := call(t, "GET", ts.URL+"/v1/preflight?task_type=refactor&stack=nextjs&size=M", "", "")
 	if code != 200 {
 		t.Fatalf("preflight %d", code)

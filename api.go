@@ -115,6 +115,15 @@ type Card struct {
 	DerivedFrom  string   `json:"derived_from"` // optional: where the approach came from: own | ondorio | docs | other
 	Measured     []string `json:"measured"`     // optional: which of tokens/duration were measured by the client rather than estimated by the agent
 
+	// ClientID is a random id the sender makes per card, so a resend after a lost answer is not stored twice. It links nothing else.
+	ClientID       string `json:"client_id,omitempty"`
+	RequestedModel string `json:"requested_model,omitempty"` // the model asked for, when it differs from the one that ran
+	Approvals      *int   `json:"approvals,omitempty"`       // times a person had to approve something
+	WaitS          *int   `json:"wait_s,omitempty"`          // seconds spent waiting for a person
+	RetryOf        string `json:"retry_of,omitempty"`        // receipt_id of an earlier attempt at the same task
+	PromptedBy     string `json:"prompted_by,omitempty"`     // "report_link": sent from a "Report one of these" link
+
+	setAside    string              // why the card was set aside, when the sender may be told
 	stackNorm   map[string]string   // stack tokens rewritten to their canonical spelling by validateCard (original -> canonical); reported back as a hint
 	droppedTags map[string][]string // tags not in the taxonomy, left out of the card and reported back
 }
@@ -311,6 +320,27 @@ func validateCard(c *Card) *apiErr {
 	if c.RepoHash != "" && !reHash.MatchString(c.RepoHash) {
 		return bad("repo_hash must be a lowercase hex digest")
 	}
+	if c.ClientID != "" && !reClientID.MatchString(c.ClientID) {
+		return bad("client_id must be 16 to 64 letters, digits, - or _")
+	}
+	if c.RequestedModel != "" {
+		c.RequestedModel = canonModel(c.RequestedModel)
+		if len(c.RequestedModel) > 64 || strings.ContainsAny(c.RequestedModel, " \n\t") {
+			return bad("requested_model must be a model id")
+		}
+	}
+	if c.Approvals != nil && (*c.Approvals < 0 || *c.Approvals > 10000) {
+		return bad("approvals out of range")
+	}
+	if c.WaitS != nil && (*c.WaitS < 0 || *c.WaitS > 30*86400) {
+		return bad("wait_s out of range")
+	}
+	if c.RetryOf != "" && !reRecID.MatchString(c.RetryOf) {
+		return bad("retry_of must be a receipt_id")
+	}
+	if c.PromptedBy != "" && c.PromptedBy != "report_link" {
+		return bad("prompted_by must be report_link")
+	}
 	if len(c.ApproachNote) > 280 {
 		return bad("approach_note max 280 chars")
 	}
@@ -427,6 +457,13 @@ func (s *Server) anonReceipt(r *http.Request, c *Card) (id, token string, e *api
 	if e := s.anonAllow(r, backdated(c, time.Now())); e != nil {
 		return "", "", e
 	}
+	if c.ClientID != "" {
+		if id, ok := s.st.receiptByClientID(c.ClientID, ""); ok {
+			token = "ort_" + rid(16) // the first answer was lost, and its token with it
+			s.st.setReceiptToken(id, hashKey(token))
+			return id, token, nil
+		}
+	}
 	dev := "an_" + rid(10)
 	if err := s.st.createAnon(dev, time.Now().Unix()); err != nil {
 		return "", "", &apiErr{Code: 500, Msg: "could not store receipt"}
@@ -459,6 +496,11 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 	if e := validateCard(c); e != nil {
 		return "", e
 	}
+	if c.ClientID != "" {
+		if id, ok := s.st.receiptByClientID(c.ClientID, dev); ok {
+			return id, nil
+		}
+	}
 	now := time.Now()
 	ts, imported := now.Unix(), 0
 	if c.OccurredAt != "" { // the work happened earlier; limits and duplicate checks still use the time it was received
@@ -487,13 +529,14 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 			tokSrc = "measured"
 		}
 	}
+	preflightAt, timed := s.takePreflight(dev) // consumed either way, so it cannot be mistaken for a later task's
 	if c.DurationS > 0 {
 		durSrc = "reported"
 		if in(c.Measured, "duration") {
 			durSrc = "measured"
 		}
-	} else if t, ok := s.takePreflight(dev); ok { // no duration sent: use the time since this device's preflight
-		if d := now.Unix() - t; d >= 1 && d <= 6*3600 {
+	} else if timed { // no duration sent: use the time since this device's preflight
+		if d := now.Unix() - preflightAt; d >= 1 && d <= 6*3600 {
 			c.DurationS, durSrc = int(d), "inferred"
 		}
 	}
@@ -512,7 +555,10 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 	}
 	status := "ok"
 	if reason != "" {
-		status = "quarantined" // stored for review, excluded from every aggregate; the caller still sees a normal 201
+		status = "quarantined" // stored for review, excluded from every aggregate
+		if reason == "duplicate" {
+			c.setAside = reason // an honest repeat should know; other reasons stay quiet
+		}
 	}
 	if err := s.st.insertReceipt(receiptRec{ID: id, DeviceID: dev, TS: ts, RCV: now.Unix(), Imported: imported, Card: c, Status: status, QReason: reason, FP: fp, TokSrc: tokSrc, DurSrc: durSrc}); err != nil {
 		return "", &apiErr{Code: 500, Msg: "could not store receipt"}
@@ -794,11 +840,11 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 			out := map[string]any{
 				"match": match, "models": a.Models, "recommended": rec,
 				"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
-				"confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified, "anonymous": a.Anonymous},
+				"rules_version": rulesVersion, "confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified, "anonymous": a.Anonymous},
 				"evidence": evidence(q.Scope, a.Receipts, a.Anonymous, reach),
 				"recency":  map[string]any{"half_life_days": halfLifeDays, "note": "older evidence counts less: its weight halves every half_life_days"},
 			}
-			if rec == nil && why != "" {
+			if why != "" {
 				out["recommendation_note"] = why
 			}
 			if a.Receipts >= narrowLevelMin {
@@ -869,7 +915,7 @@ func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
 		}
 		out := map[string]any{
 			"variant": q.Variant, "task_type": q.Task, "subtype": q.Subtype, "stack": q.Stack, "size": q.Size, "files": q.Files, "loc": q.LOC, "spec": q.Spec, "autonomy": q.Autonomy, "grounding": q.Grounding, "audience": q.Audience, "period": q.Period,
-			"group_by": q.GroupBy, "ranked_by": "ci_lo",
+			"group_by": q.GroupBy, "ranked_by": "ci_lo", "rules_version": rulesVersion,
 			"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
 			"min_independent_contributors": s.cfg.MinN, "min_n": s.cfg.MinN,
 			"half_life_days": halfLifeDays,
@@ -1111,12 +1157,18 @@ func pruneUnknown(doc any, t reflect.Type, path string, ignored *[]string) {
 }
 
 var reVerDot = regexp.MustCompile(`(\d)\.(\d)`)
+
+// a provider or gateway prefix ("anthropic/", "us.anthropic.") and a Bedrock revision suffix name the route, not the model
+var reModelRoute = regexp.MustCompile(`^(?:[a-z0-9_-]+/)+|^(?:(?:us|eu|apac|global)\.)?(?:anthropic|openai|google|meta|mistral|amazon)\.`)
+var reModelRev = regexp.MustCompile(`-v\d+:\d+$`)
+var reClientID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 var reModelDate = regexp.MustCompile(`[-@](20\d{6}|20\d\d-\d\d-\d\d)$`) // a release date: claude-x-20250929, gpt-x-2025-08-07
 
 // canonModel folds spellings of one model id together: "claude-sonnet-5.5", "Claude Sonnet 5.5" and "claude-sonnet-5-5" are one model, and
 // neither a trailing "-latest" nor a release date is part of the name. Importers already write the hyphen form, so that is the canonical one.
 func canonModel(m string) string {
-	m = reModelDate.ReplaceAllString(normTok(m), "")
+	m = reModelRev.ReplaceAllString(reModelRoute.ReplaceAllString(normTok(m), ""), "")
+	m = reModelDate.ReplaceAllString(m, "")
 	for reVerDot.MatchString(m) {
 		m = reVerDot.ReplaceAllString(m, "$1-$2")
 	}
@@ -1336,6 +1388,17 @@ func (s *Server) notePreflight(key string) {
 			return
 		}
 	}
+	// Two tasks sharing a key would take each other's time: a second preflight while one is open marks the timer unusable
+	// (negative) instead of guessing. Within a minute it is the same task asking again.
+	if prev, ok := s.pre[id]; ok {
+		if prev > 0 && now-prev <= 60 {
+			return
+		}
+		if age := now - max(prev, -prev); age <= 6*3600 {
+			s.pre[id] = -now
+			return
+		}
+	}
 	s.pre[id] = now
 }
 
@@ -1344,7 +1407,7 @@ func (s *Server) takePreflight(dev string) (int64, bool) {
 	defer s.pmu.Unlock()
 	t, ok := s.pre[dev]
 	delete(s.pre, dev)
-	return t, ok
+	return t, ok && t > 0
 }
 
 func ctxOf(q url.Values) Ctx {

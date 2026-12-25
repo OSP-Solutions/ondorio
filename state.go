@@ -82,23 +82,24 @@ type progressRow struct {
 }
 
 type weekBar struct {
-	Label string
-	N     int
-	Pct   int // bar height, percent of the busiest week
+	Label          string
+	N              int
+	Live, Imported int
+	Pct            int // bar height, percent of the busiest week
 }
 
 // weeklyReceipts counts receipts per week (by the date of the work, newest last) for the last n weeks. Counts only.
 func (s *Server) weeklyReceipts(n int) ([]weekBar, string) {
 	const wk = 7 * 24 * 3600
 	now := time.Now().Unix()
-	counts := make([]int, n)
-	rs, err := s.st.db.Query(`SELECT (?1 - ts) / ?2 AS w, COUNT(*) FROM receipt WHERE status='ok' AND ts<=?1 AND ts>?1 - ?2 * ?3 GROUP BY w`, now, wk, n)
+	counts, imp := make([]int, n), make([]int, n)
+	rs, err := s.st.db.Query(`SELECT (?1 - ts) / ?2 AS w, COUNT(*), SUM(imported) FROM receipt WHERE status='ok' AND ts<=?1 AND ts>?1 - ?2 * ?3 GROUP BY w`, now, wk, n)
 	if err == nil {
 		defer rs.Close()
 		for rs.Next() {
-			var w, c int
-			if rs.Scan(&w, &c) == nil && w >= 0 && w < n {
-				counts[n-1-w] = c
+			var w, c, m int
+			if rs.Scan(&w, &c, &m) == nil && w >= 0 && w < n {
+				counts[n-1-w], imp[n-1-w] = c, m
 			}
 		}
 	}
@@ -112,7 +113,7 @@ func (s *Server) weeklyReceipts(n int) ([]weekBar, string) {
 	out := make([]weekBar, n)
 	for i, c := range counts {
 		start := time.Unix(now-int64(n-i)*wk, 0).UTC()
-		out[i] = weekBar{Label: start.Format("Jan 2"), N: c}
+		out[i] = weekBar{Label: start.Format("Jan 2"), N: c, Live: c - imp[i], Imported: imp[i]}
 		if max > 0 {
 			out[i].Pct = c * 100 / max
 		}

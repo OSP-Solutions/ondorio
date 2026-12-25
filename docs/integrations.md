@@ -66,7 +66,7 @@ Ask which models and approaches have actually worked for a task, then record how
 
 Ondorio is outcome data for AI agents. Before a task, the assistant asks what has worked for similar work: which models and approaches held up, with the number of independent contributors behind every figure. After the task it records a receipt made only of enums and numbers (task type, model, size, result). Later it reports what happened: for coding work, git and CI results are checked; for everyday work, whether the result was accepted, edited or reused.
 
-No account or sign-in. Cards are anonymous by default (no key needed); a device key is optional. Receipts never contain prompts, file or repo names, code or personal text. Every result states how many reports back it (from the first one), and a trust layer limits bursts, duplicates and self-reinforcing advice. Open source (MIT).
+No account or sign-in. Cards are anonymous by default (no key needed); a device key is optional. Receipts have no field for prompts, file or repo names or code. The optional note is free text and is not checked for secrets or personal data. Every result states how many reports back it (from the first one), and a trust layer limits bursts, duplicates and self-reinforcing advice. Open source (MIT).
 
 ### Example prompts (Claude asks for at least 3)
 

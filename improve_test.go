@@ -543,7 +543,7 @@ func TestFeedbackLink(t *testing.T) {
 func TestHumanSignalWeight(t *testing.T) {
 	yes := true
 	ok, w, ver := evaluate(&recRow{self: "unknown", accepted: &yes, human: true})
-	if !ok || w != wHuman || ver {
+	if ok != 1 || w != wHuman || ver {
 		t.Fatalf("human thumbs-up: %v %v %v", ok, w, ver)
 	}
 	if _, w, _ := evaluate(&recRow{self: "unknown", accepted: &yes}); w != wAgent {
@@ -554,7 +554,7 @@ func TestHumanSignalWeight(t *testing.T) {
 	}
 	// a person's "I rewrote most of it" is not a success even when they accepted it
 	half := 0.75
-	if ok, _, _ := evaluate(&recRow{self: "unknown", accepted: &yes, edited: &half, human: true}); ok {
+	if score, _, _ := evaluate(&recRow{self: "unknown", accepted: &yes, edited: &half, human: true}); score > 0 {
 		t.Fatal("heavily edited output is not a success")
 	}
 }

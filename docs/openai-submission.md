@@ -25,7 +25,7 @@ Sources (OpenAI, fetched 2026-12-20): developers.openai.com/plugins/deploy/submi
 | defaultPrompt (≤128, up to 3) | "Before I refactor this module, what has worked for similar tasks?" / "Record how this task went." |
 
 longDescription (≤4000):
-> Ondorio is outcome data for AI agents. Before a substantial task, ask which models and approaches have held up for similar work; afterwards, record an anonymous task card (task type, size, model, token counts, approach tags) and later its outcome. Cards never contain prompts, code, file or repository names or personal data. Published figures appear only once several independent contributors agree. Limits: the data is young, many task types do not yet have enough reports, and statistics describe past reports, not guarantees.
+> Ondorio is outcome data for AI agents. Before a substantial task, ask which models and approaches have held up for similar work; afterwards, record an anonymous task card (task type, size, model, token counts, approach tags) and later its outcome. Cards have no field for prompts, code, file or repository names; the optional note is free text that is not checked for secrets or personal data. Published figures appear only once several independent contributors agree. Limits: the data is young, many task types do not yet have enough reports, and statistics describe past reports, not guarantees.
 
 Release notes: "First submission: 6 tools (classify, taxonomy, preflight, receipt, outcome, register), anonymous, no sign-in."
 

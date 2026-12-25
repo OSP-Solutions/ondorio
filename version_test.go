@@ -57,6 +57,14 @@ func TestVersionsAgree(t *testing.T) {
 	}
 }
 
+// Every released version has a plain-words entry in CHANGELOG.md.
+func TestChangelogHasTheCurrentVersion(t *testing.T) {
+	b, err := os.ReadFile("CHANGELOG.md")
+	if err != nil || !strings.Contains(string(b), "\n## "+version+" ") {
+		t.Fatalf("CHANGELOG.md needs a \"## %s - date\" heading (%v)", version, err)
+	}
+}
+
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 // The site says preflight answers are small ("a few hundred tokens"). Measure a populated answer: five models, several contributors each.

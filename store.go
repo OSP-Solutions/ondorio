@@ -62,7 +62,8 @@ func migrate(db *sql.DB) error {
 			{"loc_b", "TEXT NOT NULL DEFAULT ''"}, {"layers", "TEXT NOT NULL DEFAULT '[]'"}, {"had_tests", "INTEGER"}, {"greenfield", "INTEGER"},
 			{"io_in", "TEXT NOT NULL DEFAULT ''"}, {"io_out", "TEXT NOT NULL DEFAULT ''"},
 			{"status", "TEXT NOT NULL DEFAULT 'ok'"}, {"qreason", "TEXT NOT NULL DEFAULT ''"}, {"fp", "TEXT NOT NULL DEFAULT ''"},
-			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}, {"token_hash", "TEXT NOT NULL DEFAULT ''"}, {"tok_cached", "INTEGER NOT NULL DEFAULT 0"}},
+			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}, {"token_hash", "TEXT NOT NULL DEFAULT ''"}, {"tok_cached", "INTEGER NOT NULL DEFAULT 0"},
+			{"client_id", "TEXT NOT NULL DEFAULT ''"}, {"requested_model", "TEXT NOT NULL DEFAULT ''"}, {"approvals", "INTEGER"}, {"wait_s", "INTEGER"}, {"retry_of", "TEXT NOT NULL DEFAULT ''"}, {"prompted_by", "TEXT NOT NULL DEFAULT ''"}},
 		"device":  {{"kind", "TEXT NOT NULL DEFAULT 'device'"}},
 		"outcome": {{"accepted", "INTEGER"}, {"edited", "REAL"}, {"reused", "INTEGER"}},
 	}
@@ -92,6 +93,9 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS receipt_cls ON receipt(variant, task_type, subtype, ts)`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS receipt_client ON receipt(client_id) WHERE client_id<>''`); err != nil {
 		return err
 	}
 	if err := foldStackAliases(db); err != nil {
@@ -196,11 +200,11 @@ func (s *Store) insertReceipt(r receiptRec) error {
 	ly, _ := json.Marshal(append([]string{}, c.Scope.Layers...))
 	_, err = tx.Exec(`INSERT INTO receipt(id,ts,device_id,repo_hash,task_type,size,model,harness,
 		tokens_in,tokens_out,duration_s,cost_usd,approach,ftags,note,self_outcome,
-		variant,subtype,files_b,loc_b,layers,had_tests,greenfield,io_in,io_out,spec,autonomy,grounding,audience,status,qreason,fp,tok_src,dur_src,derived,rcv,imported,tok_cached)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		variant,subtype,files_b,loc_b,layers,had_tests,greenfield,io_in,io_out,spec,autonomy,grounding,audience,status,qreason,fp,tok_src,dur_src,derived,rcv,imported,tok_cached,client_id,requested_model,approvals,wait_s,retry_of,prompted_by)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.TS, r.DeviceID, c.RepoHash, c.TaskType, c.Size, c.Model, c.Harness,
 		c.Tokens.In, c.Tokens.Out, c.DurationS, c.CostUSD, string(ap), string(ft), c.ApproachNote, c.SelfOutcome,
-		c.Variant, c.Subtype, c.Scope.Files, c.Scope.LOC, string(ly), nb(c.Scope.HadTests), nb(c.Scope.Greenfield), c.Scope.Input, c.Scope.Output, c.Scope.Spec, c.Scope.Autonomy, c.Scope.Grounding, c.Scope.Audience, r.Status, r.QReason, r.FP, r.TokSrc, r.DurSrc, c.DerivedFrom, r.RCV, r.Imported, c.Tokens.Cached)
+		c.Variant, c.Subtype, c.Scope.Files, c.Scope.LOC, string(ly), nb(c.Scope.HadTests), nb(c.Scope.Greenfield), c.Scope.Input, c.Scope.Output, c.Scope.Spec, c.Scope.Autonomy, c.Scope.Grounding, c.Scope.Audience, r.Status, r.QReason, r.FP, r.TokSrc, r.DurSrc, c.DerivedFrom, r.RCV, r.Imported, c.Tokens.Cached, c.ClientID, c.RequestedModel, c.Approvals, c.WaitS, c.RetryOf, c.PromptedBy)
 	if err != nil {
 		return err
 	}
@@ -210,6 +214,17 @@ func (s *Store) insertReceipt(r receiptRec) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// receiptByClientID finds a card already stored under the sender's random resend id, among one device's receipts or, for dev "",
+// among the anonymous ones.
+func (s *Store) receiptByClientID(cid, dev string) (id string, ok bool) {
+	who, args := `device_id=?`, []any{cid, dev}
+	if dev == "" {
+		who, args = `device_id LIKE 'an\_%' ESCAPE '\'`, []any{cid}
+	}
+	err := s.db.QueryRow(`SELECT id FROM receipt WHERE client_id=? AND `+who+` LIMIT 1`, args...).Scan(&id)
+	return id, err == nil
 }
 
 func (s *Store) receiptOwner(id string) (string, bool) {
@@ -283,6 +298,7 @@ type recRow struct {
 	human                   bool   // a person (not software or the agent) gave the signal, via a feedback link
 	derived                 string // where the approach came from (own|ondorio|docs|other|"")
 	anon                    bool   // sent without a device key
+	imported                bool   // imported history
 	ts                      int64  // when the attempt was recorded
 	// attributes, so one broad load can be narrowed in memory (see matchRow)
 	subtype, size, files, loc           string
@@ -356,7 +372,7 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		r.approach, r.ftags, l.committed, l.ci_passed, l.pr_merged, l.survived_7d, l.rewritten, l.accepted, l.edited, l.reused,
 		COALESCE(l.client,0), COALESCE(l.human,0), r.ts, r.derived,
 		r.subtype, r.size, r.files_b, r.loc_b, r.spec, r.autonomy, r.grounding, r.audience,
-		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),''), r.device_id LIKE 'an\_%' ESCAPE '\'
+		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),''), r.device_id LIKE 'an\_%' ESCAPE '\', r.imported
 		FROM receipt r LEFT JOIN receipt_latest l ON l.receipt_id=r.id WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.ts DESC LIMIT 200000`
 	rs, err := s.db.Query(q, args...)
 	if err != nil {
@@ -369,9 +385,9 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		var ap, ft, stk string
 		var c, ci, pr, sv, acc, reu sql.NullInt64
 		var rw, ed sql.NullFloat64
-		var cl, hu, an int
+		var cl, hu, an, imp int
 		if err := rs.Scan(&r.dev, &r.model, &r.indep, &r.self, &r.cost, &r.dur, &ap, &ft, &c, &ci, &pr, &sv, &rw, &acc, &ed, &reu, &cl, &hu, &r.ts, &r.derived,
-			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk, &an); err != nil {
+			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk, &an, &imp); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(ap), &r.approach)
@@ -387,7 +403,7 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		if ed.Valid {
 			r.edited = &ed.Float64
 		}
-		r.client, r.human, r.anon = cl == 1, hu == 1, an == 1
+		r.client, r.human, r.anon, r.imported = cl == 1, hu == 1, an == 1, imp == 1
 		out = append(out, r)
 	}
 	return out, rs.Err()
@@ -485,7 +501,7 @@ type devStat struct {
 // deviceStats returns, per device, when it registered and how many of its receipts were quarantined.
 func (s *Store) deviceStats() map[string]devStat {
 	out := map[string]devStat{}
-	rs, err := s.db.Query(`SELECT d.id, d.created, COUNT(r.id), COALESCE(SUM(r.status='quarantined'),0)
+	rs, err := s.db.Query(`SELECT d.id, d.created, COUNT(r.id), COALESCE(SUM(r.status='quarantined' AND r.qreason<>'duplicate'),0)
 		FROM device d LEFT JOIN receipt r ON r.device_id=d.id WHERE d.kind<>'anon' GROUP BY d.id`)
 	if err != nil {
 		return out
