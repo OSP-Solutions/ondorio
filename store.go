@@ -62,7 +62,7 @@ func migrate(db *sql.DB) error {
 			{"loc_b", "TEXT NOT NULL DEFAULT ''"}, {"layers", "TEXT NOT NULL DEFAULT '[]'"}, {"had_tests", "INTEGER"}, {"greenfield", "INTEGER"},
 			{"io_in", "TEXT NOT NULL DEFAULT ''"}, {"io_out", "TEXT NOT NULL DEFAULT ''"},
 			{"status", "TEXT NOT NULL DEFAULT 'ok'"}, {"qreason", "TEXT NOT NULL DEFAULT ''"}, {"fp", "TEXT NOT NULL DEFAULT ''"},
-			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}, {"token_hash", "TEXT NOT NULL DEFAULT ''"}},
+			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}, {"token_hash", "TEXT NOT NULL DEFAULT ''"}, {"tok_cached", "INTEGER NOT NULL DEFAULT 0"}},
 		"device":  {{"kind", "TEXT NOT NULL DEFAULT 'device'"}},
 		"outcome": {{"accepted", "INTEGER"}, {"edited", "REAL"}, {"reused", "INTEGER"}},
 	}
@@ -196,11 +196,11 @@ func (s *Store) insertReceipt(r receiptRec) error {
 	ly, _ := json.Marshal(append([]string{}, c.Scope.Layers...))
 	_, err = tx.Exec(`INSERT INTO receipt(id,ts,device_id,repo_hash,task_type,size,model,harness,
 		tokens_in,tokens_out,duration_s,cost_usd,approach,ftags,note,self_outcome,
-		variant,subtype,files_b,loc_b,layers,had_tests,greenfield,io_in,io_out,spec,autonomy,grounding,audience,status,qreason,fp,tok_src,dur_src,derived,rcv,imported)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		variant,subtype,files_b,loc_b,layers,had_tests,greenfield,io_in,io_out,spec,autonomy,grounding,audience,status,qreason,fp,tok_src,dur_src,derived,rcv,imported,tok_cached)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.TS, r.DeviceID, c.RepoHash, c.TaskType, c.Size, c.Model, c.Harness,
 		c.Tokens.In, c.Tokens.Out, c.DurationS, c.CostUSD, string(ap), string(ft), c.ApproachNote, c.SelfOutcome,
-		c.Variant, c.Subtype, c.Scope.Files, c.Scope.LOC, string(ly), nb(c.Scope.HadTests), nb(c.Scope.Greenfield), c.Scope.Input, c.Scope.Output, c.Scope.Spec, c.Scope.Autonomy, c.Scope.Grounding, c.Scope.Audience, r.Status, r.QReason, r.FP, r.TokSrc, r.DurSrc, c.DerivedFrom, r.RCV, r.Imported)
+		c.Variant, c.Subtype, c.Scope.Files, c.Scope.LOC, string(ly), nb(c.Scope.HadTests), nb(c.Scope.Greenfield), c.Scope.Input, c.Scope.Output, c.Scope.Spec, c.Scope.Autonomy, c.Scope.Grounding, c.Scope.Audience, r.Status, r.QReason, r.FP, r.TokSrc, r.DurSrc, c.DerivedFrom, r.RCV, r.Imported, c.Tokens.Cached)
 	if err != nil {
 		return err
 	}
@@ -422,7 +422,7 @@ type combo struct{ Task, Stack string }
 // combos lists task/stack pairs with at least minN receipts, for sitemap pages.
 func (s *Store) combos(minN int) []combo {
 	rs, err := s.db.Query(`SELECT r.task_type, s.token FROM receipt r JOIN receipt_stack s ON s.receipt_id=r.id WHERE r.status='ok'
-		GROUP BY r.task_type, s.token HAVING MIN(COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id)), COUNT(DISTINCT r.device_id))>=? LIMIT 2000`, minN)
+		GROUP BY r.task_type, s.token HAVING `+contributorsSQL+`>=? LIMIT 2000`, minN)
 	if err != nil {
 		return nil
 	}
@@ -436,6 +436,11 @@ func (s *Store) combos(minN int) []combo {
 	return out
 }
 
+// contributorsSQL counts the independent contributors in a group of receipts aliased r. Keyless cards (an_ identities) are one-off,
+// so counting them would let one sender pass any minimum.
+const contributorsSQL = `MIN(COUNT(DISTINCT CASE WHEN r.device_id NOT LIKE 'an\_%' ESCAPE '\' THEN COALESCE(NULLIF(r.repo_hash,''), r.device_id) END), ` +
+	`COUNT(DISTINCT CASE WHEN r.device_id NOT LIKE 'an\_%' ESCAPE '\' THEN r.device_id END))`
+
 // catCount is a (variant, task, subtype) cell with enough independent contributors to be worth a page.
 type catCount struct{ Variant, Task, Subtype string }
 
@@ -448,7 +453,7 @@ func (s *Store) categories(minN int) (tasks, subs []catCount) {
 		}
 		rs, err := s.db.Query(`SELECT r.variant, r.task_type, `+col+` FROM receipt r `+
 			`WHERE r.status='ok' AND `+map[bool]string{true: "r.subtype != ''", false: "1=1"}[sub]+` GROUP BY `+group+
-			` HAVING MIN(COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id)), COUNT(DISTINCT r.device_id))>=? LIMIT 2000`, minN)
+			` HAVING `+contributorsSQL+`>=? LIMIT 2000`, minN)
 		if err != nil {
 			return nil
 		}

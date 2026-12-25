@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { survivalEvidence } from "./import.js";
+import { GENERATED, LAYERS as LAYER_RULES, subagentLogs, survivalEvidence } from "./import.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
 // Settings: ~/.config/ondorio/config.json, each overridden by its environment variable. Defaults: the public server, anonymous cards, global results.
@@ -35,10 +35,12 @@ const now = () => Math.floor(Date.now() / 1000);
 const out = (s) => process.stdout.write(s + "\n");
 const readJSON = (p, d) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return d; } };
 const writeJSON = (p, v) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(v, null, 2) + "\n"); };
-function git(args, cwd, opts = {}) {
-  try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20, ...opts }).trim(); }
+// raw: keep leading and trailing space, which is significant in NUL-separated output
+function git(args, cwd, { raw, ...opts } = {}) {
+  try { const s = execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20, ...opts }); return raw ? s : s.trim(); }
   catch { return null; }
 }
+const zlist = (args, cwd) => (git(args, cwd, { raw: true }) || "").split("\0").filter(Boolean);
 const root = (cwd = process.cwd()) => git(["rev-parse", "--show-toplevel"], cwd) || cwd;
 
 // ---------- device key & API ----------
@@ -120,19 +122,36 @@ const NO_KEY = "Your cards are anonymous, so there is no personal history to sho
 const tokenPath = path.join(path.dirname(cfgPath), "receipt-tokens.json");
 function rememberToken(id, token) {
   if (!id || !token) return;
+  try {
   const t = readJSON(tokenPath, {});
   t[id] = token;
   const ids = Object.keys(t);
   for (const k of ids.slice(0, Math.max(0, ids.length - 500))) delete t[k];
   writeJSON(tokenPath, t);
-  try { fs.chmodSync(tokenPath, 0o600); } catch { /* best effort */ }
+  fs.chmodSync(tokenPath, 0o600);
+  } catch { /* best effort: the card is already sent, so this must not look like a failure */ }
 }
 const tokenFor = (id) => readJSON(tokenPath, {})[id];
 
 // ---------- pending receipts ----------
-const pendingPath = (r) => path.join(r, ".ondorio", "pending.json");
-const loadPending = (r) => readJSON(pendingPath(r), []);
-const savePending = (r, v) => writeJSON(pendingPath(r), v);
+// Kept in the repository's shared git directory, so they outlive a deleted worktree and are never committed. .ondorio/pending.json
+// (older versions, folders without git, and a read-only .git) is still read, and moved over at the next write.
+function pendingFiles(r) {
+  const legacy = path.join(r, ".ondorio", "pending.json");
+  const common = git(["rev-parse", "--git-common-dir"], r);
+  return common === null ? [legacy] : [path.resolve(r, common, "ondorio", "pending.json"), legacy];
+}
+function loadPending(r) {
+  const seen = new Set();
+  return pendingFiles(r).flatMap((f) => readJSON(f, [])).filter((e) => !seen.has(entryId(e)) && seen.add(entryId(e)));
+}
+function savePending(r, v) {
+  const [file, legacy] = pendingFiles(r);
+  try { writeJSON(file, v); }
+  catch (err) { if (!legacy || fs.existsSync(file)) throw err; writeJSON(legacy, v); return; }
+  if (legacy) try { fs.unlinkSync(legacy); } catch { /* none */ }
+}
+const cannotWrite = (file, err) => `cannot write ${file} (${err.code || err.message})`;
 
 // ---------- receipts that never reached the server ----------
 // Kept locally and sent by the next settle. Only failures where the server cannot have stored the card are queued: the API has
@@ -147,9 +166,8 @@ const queuedEntry = (card, extra) => ({ local: "q_" + randomBytes(8).toString("h
 const QUEUED_NOTE = "the server could not be reached, so the card is saved on this machine and will be sent by the next settle. Do not file it again.";
 
 // Writes back a processed list, keeping entries another call added to the file in the meantime.
-function saveMerged(file, seen, kept) {
-  const added = readJSON(file, []).filter((e) => !seen.has(entryId(e)));
-  if (kept.length || added.length || fs.existsSync(file)) writeJSON(file, [...kept, ...added]);
+function saveMerged(load, save, seen, kept) {
+  save([...kept, ...load().filter((e) => !seen.has(entryId(e)))]);
 }
 
 // Session hooks and agents often settle at the same moment; without this a queued card could be sent twice.
@@ -157,16 +175,18 @@ function lock() {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   for (let i = 0; i < 2; i++) {
     try { fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" }); return true; }
-    catch {
+    catch (err) {
+      if (err.code !== "EEXIST") throw err;
       try { if (Date.now() - fs.statSync(lockPath).mtimeMs < 10 * 60 * 1000) return false; fs.unlinkSync(lockPath); } catch { /* released meanwhile */ }
     }
   }
   return false;
 }
 
-// Sends one queued card. True: it now has a receipt_id. False: still unsent (or dropped, marked done).
+// Sends one queued card. True: it now has a receipt_id. False: still unsent (or dropped, marked done and counted).
 async function deliver(e, key, state) {
-  if (now() - e.ts > UNSENT_MAX_AGE) { e.done = true; return false; }
+  const drop = () => { e.done = true; state.dropped++; };
+  if (now() - e.ts > UNSENT_MAX_AGE) { drop(); return false; }
   if (state.offline) return false;
   try {
     const res = await http("POST", "/v1/receipts", e.card, key);
@@ -179,7 +199,7 @@ async function deliver(e, key, state) {
   } catch (err) {
     // a refused key can be fixed and the card sent later; a rejected card, or a send that may have arrived, is not repeated
     if (undelivered(err)) state.offline = true;
-    else if (err.status !== 401 && err.status !== 403) e.done = true;
+    else if (err.status !== 401 && err.status !== 403) drop();
     return false;
   }
 }
@@ -194,17 +214,9 @@ async function repoHash(r, salt) {
 // Everything below runs on this machine. Only the resulting enumerated buckets are sent, never paths, diffs or messages.
 const bucket = (n, edges, names) => { for (let i = 0; i < edges.length; i++) if (n <= edges[i]) return names[i]; return names[names.length - 1]; };
 const FILE_BUCKETS = ["1", "2-3", "4-10", "11-30", "31+"], LOC_BUCKETS = ["1-19", "20-99", "100-399", "400-1499", "1500+"];
-const LAYER_RULES = [
-  ["tests", /(^|\/)(tests?|specs?|__tests__|e2e)\/|\.(test|spec)\.|_test\.|test_[^/]*\.py$/i],
-  ["database", /(^|\/)(migrations?|schema|prisma|sql|db)\/|\.sql$/i],
-  ["infra", /dockerfile|docker-compose|\.tf$|(^|\/)(k8s|helm|terraform|ansible|\.github\/workflows|\.circleci)\//i],
-  ["docs", /\.mdx?$|(^|\/)docs?\//i],
-  ["mobile", /(^|\/)(ios|android)\/|\.(swift|kt)$/i],
-  ["build", /(^|\/)(package\.json|pnpm-lock|yarn\.lock|go\.(mod|sum)|cargo\.(toml|lock)|makefile|build\.gradle|pom\.xml|tsconfig|vite\.config|webpack)/i],
-  ["config", /\.(ya?ml|toml|ini|env|json)$|(^|\/)config\//i],
-  ["frontend", /\.(tsx|jsx|vue|svelte|css|scss|html)$|(^|\/)(components|pages|ui|frontend|web|public|styles?)\//i],
-  ["backend", /\.(go|py|rb|java|rs|php|cs|ex|exs|scala|js|ts)$|(^|\/)(api|server|backend|services?|handlers?|controllers?|routes?|cmd|internal)\//i],
-];
+// real test conventions: a test directory or a test-style name, on a source file
+const TEST_FILE = /(^|\/)(tests?|__tests__|spec|e2e)\/(.*\/)?[^/]+\.([cm]?[jt]sx?|py|go|rb|rs|java|kt|cs|php|swift|scala|exs?|c|cc|cpp|dart|vue|svelte)$|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs|c|cc|cpp|dart)$|(^|\/)test_[^/]*\.py$|_spec\.rb$|[a-z0-9](Tests?\.(java|kt|cs|swift|php|scala)|Spec\.(scala|kt|groovy))$/;
+const VENDORED = /(^|\/)(node_modules|vendor)\//;
 const SUBTYPE_RULES = {
   refactor: [["rename-or-move", /renam|\bmove\b|relocat/i], ["extract-or-split", /extract|split|modulari[sz]|break (up|out)/i], ["dedupe", /dedup|duplicat|\bdry\b|consolidat/i],
     ["restructure-layers", /restructur|reorgani[sz]|re-?architect|layer/i], ["modernize-syntax", /moderni[sz]|async.?await|es ?6|hooks/i], ["type-hardening", /\btypes?\b|typing|strict/i],
@@ -233,29 +245,34 @@ function guessSubtype(task, text) {
 function scopeFromGit(r) {
   const parse = (out) => (out || "").split("\n").filter(Boolean).map((l) => l.split("\t"));
   let rows = parse(git(["diff", "--numstat", "HEAD"], r));
-  const untracked = (git(["ls-files", "--others", "--exclude-standard"], r) || "").split("\n").filter(Boolean).slice(0, 200);
+  const untracked = zlist(["ls-files", "-z", "--others", "--exclude-standard"], r).filter((f) => !f.startsWith(".ondorio/")).slice(0, 200);
+  // lockfiles and generated files are not work, so they do not count toward the size
+  const lines = (rs) => rs.filter((c) => !GENERATED.test(c[2])).reduce((n, c) => n + (/^\d+$/.test(c[0]) ? +c[0] : 0) + (/^\d+$/.test(c[1]) ? +c[1] : 0), 0);
   let files = rows.map((c) => c[2]);
-  let loc = rows.reduce((n, c) => n + (/^\d+$/.test(c[0]) ? +c[0] : 0) + (/^\d+$/.test(c[1]) ? +c[1] : 0), 0);
+  let loc = lines(rows);
   for (const f of untracked) {
     files.push(f);
+    if (GENERATED.test(f)) continue;
     try { const st = fs.statSync(path.join(r, f)); if (st.isFile() && st.size < 200000) loc += fs.readFileSync(path.join(r, f), "utf8").split("\n").length; } catch { /* unreadable: skip */ }
   }
   let source = "working-tree";
   if (!files.length && git(["rev-parse", "HEAD"], r) && now() - Number(git(["log", "-1", "--format=%ct"], r) || 0) < 7200) {
     rows = parse(git(["show", "--numstat", "--format=", "HEAD"], r));
     files = rows.map((c) => c[2]);
-    loc = rows.reduce((n, c) => n + (/^\d+$/.test(c[0]) ? +c[0] : 0) + (/^\d+$/.test(c[1]) ? +c[1] : 0), 0);
+    loc = lines(rows);
     source = "last-commit";
   }
   if (!files.length) return { scope: {}, files, text: "" };
+  const sized = files.filter((f) => !GENERATED.test(f));
   const counts = {};
-  for (const f of files) { const hit = LAYER_RULES.find(([, re]) => re.test(f)); if (hit) counts[hit[0]] = (counts[hit[0]] || 0) + 1; }
+  for (const f of sized.length ? sized : files) { const hit = LAYER_RULES.find(([, re]) => re.test(f)); if (hit) counts[hit[0]] = (counts[hit[0]] || 0) + 1; }
   const layers = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
-  const scope = { files: bucket(files.length, [1, 3, 10, 30], FILE_BUCKETS), loc: bucket(loc, [19, 99, 399, 1499], LOC_BUCKETS) };
+  const scope = sized.length ? { files: bucket(sized.length, [1, 3, 10, 30], FILE_BUCKETS), loc: bucket(loc, [19, 99, 399, 1499], LOC_BUCKETS) } : {};
   if (layers.length) scope.layers = layers;
-  scope.had_tests = (git(["ls-files", "--", "*test*", "*spec*"], r) || "") !== "";
+  scope.had_tests = zlist(["ls-files", "-z"], r).some((f) => TEST_FILE.test(f) && !VENDORED.test(f));
   const commits = Number(git(["rev-list", "--count", "HEAD"], r) || 0);
-  scope.greenfield = commits < 20;
+  // a shallow clone hides history, so few commits there say nothing about the project's age
+  if (commits >= 20 || git(["rev-parse", "--is-shallow-repository"], r) !== "true") scope.greenfield = commits < 20;
   const text = [git(["rev-parse", "--abbrev-ref", "HEAD"], r), git(["log", "-3", "--format=%s"], r), source === "last-commit" ? "" : files.join(" ")].filter(Boolean).join(" ");
   return { scope, files, text };
 }
@@ -311,13 +328,15 @@ async function claudeCodeUsage(cwd, since) {
     const log = sessionLog(dir, since);
     if (!log) return null;
     const byMsg = new Map();
-    const rl = readline.createInterface({ input: fs.createReadStream(log, { encoding: "utf8" }), crlfDelay: Infinity });
-    for await (const line of rl) {
-      if (!line.includes('"usage"')) continue;
-      let o; try { o = JSON.parse(line); } catch { continue; }
-      const u = o?.message?.usage;
-      if (o?.type !== "assistant" || !u || !(Date.parse(o.timestamp) / 1000 >= since)) continue;
-      byMsg.set(o.message.id || o.uuid, u); // a streamed message repeats; keep the last copy
+    for (const file of [log, ...subagentLogs(log)]) {
+      const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+      for await (const line of rl) {
+        if (!line.includes('"usage"')) continue;
+        let o; try { o = JSON.parse(line); } catch { continue; }
+        const u = o?.message?.usage;
+        if (o?.type !== "assistant" || !u || !(Date.parse(o.timestamp) / 1000 >= since)) continue;
+        byMsg.set(o.message.id || o.uuid, u); // a streamed message repeats; keep the last copy
+      }
     }
     const t = { in: 0, out: 0, cached: 0 };
     for (const u of byMsg.values()) { t.in += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0); t.out += u.output_tokens || 0; t.cached += u.cache_read_input_tokens || 0; }
@@ -361,152 +380,182 @@ async function makeReceipt(input, cwd = process.cwd()) {
   let work; // git state now, so a card sent later can still be matched to its commit
   if (variant === "code") {
     const head = git(["rev-parse", "HEAD"], r);
-    const dirty = (git(["status", "--porcelain"], r) || "").split("\n").filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, ""));
-    work = { head0: head, dirty };
+    const status = git(["status", "--porcelain", "-z", "-uall"], r, { raw: true });
+    const dirty = dirtyFiles(status || "");
+    const branch = git(["symbolic-ref", "-q", "--short", "HEAD"], r);
+    work = { head0: head, dirty: dirty.slice(0, DIRTY_MAX), ...(dirty.length > DIRTY_MAX ? { partial: true } : {}), ...(branch ? { branch } : {}) };
     const lastCommitAge = head ? now() - Number(git(["log", "-1", "--format=%ct"], r) || 0) : Infinity;
-    if (head && dirty.length === 0 && lastCommitAge < 7200) work.sha = head; // work was already committed
+    if (status !== null && head && dirty.length === 0 && lastCommitAge < 7200) work.sha = head; // work was already committed
   }
   let res;
   try { res = await http("POST", "/v1/receipts", card, d.key); }
   catch (err) {
     if (!undelivered(err)) throw err;
-    const file = work ? pendingPath(r) : unsentPath;
-    const list = readJSON(file, []);
+    const list = work ? loadPending(r) : readJSON(unsentPath, []);
     list.push(queuedEntry(card, work));
-    writeJSON(file, list);
+    try { if (work) savePending(r, list); else writeJSON(unsentPath, list); }
+    catch (e) { throw new Error(`the server could not be reached and ${cannotWrite(work ? pendingFiles(r)[0] : unsentPath, e)}, so the card was NOT saved. Make it writable and file it again.`); }
     return { queued: true, variant, pending: list.length, note: QUEUED_NOTE };
   }
   rememberToken(res.receipt_id, res.receipt_token);
   if (!work) return { receipt_id: res.receipt_id, variant, note: "report the result later with ondorio_outcome (accepted, edited, reused)" };
   const entry = { receipt_id: res.receipt_id, ts: now(), reported: {}, ...work, ...(res.receipt_token ? { token: res.receipt_token } : {}) };
+  if (nothingToCheck(entry)) return { receipt_id: res.receipt_id, note: "no uncommitted changes and no commit just before this receipt, so there is nothing in git to check" };
   const p = loadPending(r);
   p.push(entry);
-  savePending(r, p);
+  try { savePending(r, p); }
+  catch (e) { return { receipt_id: res.receipt_id, note: `the card was sent (do not file it again), but ${cannotWrite(pendingFiles(r)[0], e)}, so its outcome will not be checked` }; }
   return { receipt_id: res.receipt_id, pending: p.length };
 }
 
 // ---------- outcome detection (deterministic, local) ----------
+const DIRTY_MAX = 5000;
+const NOT_COMMITTED_AFTER = 7 * DAY;
+const ENTRY_LIFETIME = 30 * DAY;
+// File names from `status --porcelain -z`; a rename or copy is followed by its old name, and both count.
+function dirtyFiles(status) {
+  const parts = status.split("\0"), files = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (!parts[i]) continue;
+    files.push(parts[i].slice(3));
+    if (/^([RC].|.[RC])/.test(parts[i])) files.push(parts[++i]);
+  }
+  return files.filter((f) => !f.startsWith(".ondorio/"));
+}
+
+// a clean tree at receipt time, with no commit made just before it: git holds nothing that could be called this work
+const nothingToCheck = (e) => !e.sha && Array.isArray(e.dirty) && !e.dirty.length;
+
+// The first commit among `revs` that touches what was uncommitted at receipt time.
+function firstMatch(r, e, revs) {
+  for (const c of (git(["rev-list", "--reverse", ...revs], r) || "").split("\n").filter(Boolean)) {
+    if (!e.dirty?.length || zlist(["diff-tree", "-z", "--root", "--no-commit-id", "--name-only", "-r", c], r).some((f) => e.dirty.includes(f))) return c;
+  }
+  return null;
+}
+const branchRef = (r, e) => (e.branch && git(["rev-parse", "--verify", "-q", "refs/heads/" + e.branch], r) !== null ? "refs/heads/" + e.branch : null);
+
+// Searches the branch the work was on at receipt time, then what is checked out (work is often moved to a new branch).
 function findCommit(r, e) {
   if (e.sha && git(["cat-file", "-e", e.sha + "^{commit}"], r) !== null) return e.sha;
-  let list = [];
-  if (e.head0 && git(["merge-base", "--is-ancestor", e.head0, "HEAD"], r) !== null)
-    list = (git(["rev-list", "--reverse", e.head0 + "..HEAD"], r) || "").split("\n").filter(Boolean);
-  else list = (git(["rev-list", "--reverse", `--since=@${e.ts - 60}`, "HEAD"], r) || "").split("\n").filter(Boolean);
-  for (const c of list) {
-    if (!e.dirty?.length) return c;
-    const files = (git(["diff-tree", "--no-commit-id", "--name-only", "-r", c], r) || "").split("\n");
-    if (files.some((f) => e.dirty.includes(f))) return c;
+  if (nothingToCheck(e)) return null;
+  for (const tip of [branchRef(r, e), "HEAD"].filter(Boolean)) {
+    const c = firstMatch(r, e, e.head0 && git(["merge-base", "--is-ancestor", e.head0, tip], r) !== null ? [e.head0 + ".." + tip] : [`--since=@${e.ts - 60}`, tip]);
+    if (c) return c;
   }
   return null;
 }
 
-function revertExists(r, sha) {
-  return (git(["log", "--format=%H", "--grep=This reverts commit " + sha, "HEAD"], r) || "") !== "";
+// Not found is only "not committed" when we could have seen it: not if the branch is gone, the file list was cut short, or another
+// local branch holds a matching commit.
+function mayBeCommitted(r, e) {
+  if (e.partial || (e.branch && !branchRef(r, e))) return true;
+  return firstMatch(r, e, [`--since=@${e.ts - 60}`, "--branches", ...(e.head0 ? ["^" + e.head0] : [])]) !== null;
 }
 
-// Share of the lines this commit added that git blame no longer attributes to it two weeks on. Deleted-line counting (below) is the
-// fallback: it overstates rewriting in files other people keep editing, so blame is tried first.
-function blameShare(r, sha, t) {
-  const snap = git(["rev-list", "-1", `--before=@${t + 14 * DAY}`, "HEAD"], r);
-  if (!snap) return null;
-  const added = (git(["show", "--numstat", "--format=", sha], r) || "").split("\n").filter(Boolean).map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
-  const total = added.reduce((n, c) => n + Number(c[0]), 0);
-  if (!total || added.length > 60) return null;
-  let kept = 0;
-  for (const c of added) {
-    let o;
-    try { o = execFileSync("git", ["-C", r, "blame", "--porcelain", "-w", "-M", snap, "--", c[2]], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000, maxBuffer: 64 << 20 }); }
-    catch { if (git(["cat-file", "-e", `${snap}:${c[2]}`], r) === null) continue; return null; }
-    for (const m of o.matchAll(/^([0-9a-f]{40}) \d+ \d+ (\d+)$/gm)) if (m[1] === sha.toLowerCase()) kept += Number(m[2]);
-  }
-  return Math.max(0, Math.min(1, Math.round((1 - kept / total) * 1000) / 1000));
+const RUN_LIMIT = 500;
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
+// true, false, or undefined for "not known (yet)": runs still going, cancelled or otherwise inconclusive, none, or too many to see all.
+function ciResult(runs) {
+  if (runs.some((x) => x.status !== "completed")) return undefined;
+  const judged = runs.filter((x) => x.conclusion !== "skipped" && x.conclusion !== "neutral");
+  if (judged.some((x) => FAILED.has(x.conclusion))) return false;
+  return judged.length && runs.length < RUN_LIMIT && judged.every((x) => x.conclusion === "success") ? true : undefined;
 }
 
-function rewrittenShare(r, sha) {
-  const t0 = Number(git(["log", "-1", "--format=%ct", sha], r));
-  const b = t0 ? blameShare(r, sha, t0) : null;
-  if (b !== null) return b;
-  const added = (git(["show", "--numstat", "--format=", sha], r) || "").split("\n").filter(Boolean)
-    .map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
-  const total = added.reduce((s, c) => s + Number(c[0]), 0);
-  if (!total) return null;
-  const files = added.map((c) => c[2]);
-  const t = Number(git(["log", "-1", "--format=%ct", sha], r));
-  const rows = (git(["log", `--since=@${t + 1}`, `--until=@${t + 14 * DAY}`, "--format=", "--numstat", sha + "..HEAD", "--", ...files], r) || "").split("\n").filter(Boolean);
-  const deleted = rows.map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[1])).reduce((s, c) => s + Number(c[1]), 0);
-  return Math.min(1, Math.round((deleted / total) * 1000) / 1000);
-}
-
-function ghSignals(r, sha) {
-  const res = {};
+// Asks only for what has not been reported yet. A merge is only ever reported as true: not merged may still change.
+function ghSignals(r, sha, reported) {
+  const res = { signals: {} };
+  const gh = (args) => JSON.parse(execFileSync("gh", args, { cwd: r, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000, maxBuffer: 16 << 20 }));
   try {
-    const runs = JSON.parse(execFileSync("gh", ["run", "list", "--commit", sha, "--json", "conclusion,status", "--limit", "20"], { cwd: r, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
-    const done = runs.filter((x) => x.status === "completed");
-    if (done.length) res.ci_passed = done.every((x) => x.conclusion === "success");
-    const prs = JSON.parse(execFileSync("gh", ["pr", "list", "--search", sha, "--state", "merged", "--json", "number", "--limit", "1"], { cwd: r, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
-    if (prs.length) res.pr_merged = true;
-  } catch { /* gh missing or unauthenticated: skip silently */ }
+    if (reported.ci_passed === undefined) {
+      const runs = gh(["run", "list", "--commit", sha, "--json", "conclusion,status", "--limit", String(RUN_LIMIT)]);
+      const ci = ciResult(runs);
+      if (ci !== undefined) res.signals.ci_passed = ci;
+      if (runs.some((x) => x.status !== "completed")) res.retry = true;
+    }
+    if (reported.pr_merged === undefined && gh(["pr", "list", "--search", sha, "--state", "merged", "--json", "number", "--limit", "1"]).length) res.signals.pr_merged = true;
+  } catch { res.retry = res.unreadable = true; } // gh missing or not signed in, or the remote is not on GitHub
   return res;
 }
+const NO_GH_NOTE = "CI and merge results could not be read here (`gh` is missing or not signed in, or the remote is not on GitHub). Other outcomes are still reported. This is said once per repository.";
 
-async function settle(cwd = process.cwd()) {
+async function settle(cwd = process.cwd(), { quiet = false } = {}) {
   if (MODE === "off") return { settled: 0, pending: 0 };
   const r = root(cwd);
-  if (!lock()) return { settled: 0, pending: loadPending(r).length, note: "another settle is running" };
-  try { return await settleLocked(r); }
+  try { if (!lock()) return { settled: 0, pending: loadPending(r).length, note: "another settle is running" }; }
+  catch (e) { return { settled: 0, pending: loadPending(r).length, note: `${cannotWrite(lockPath, e)}, so nothing was sent or settled` }; }
+  try { return await settleLocked(r, quiet); }
   finally { try { fs.unlinkSync(lockPath); } catch { /* already gone */ } }
 }
 
-async function settleLocked(r) {
+async function settleLocked(r, quiet) {
   const d = await device();
-  const state = { offline: false, sent: 0 };
+  const state = { offline: false, sent: 0, dropped: 0, noGh: false, notes: [] };
 
   const unsent = readJSON(unsentPath, []);
   const unsentSeen = new Set(unsent.map(entryId));
-  for (const e of unsent) if (await deliver(e, d.key, state)) { e.done = true; saveMerged(unsentPath, unsentSeen, unsent.filter((x) => !x.done)); }
+  const saveUnsent = () => saveMerged(() => readJSON(unsentPath, []), (v) => writeJSON(unsentPath, v), unsentSeen, unsent.filter((x) => !x.done));
+  // written first: a card that is sent but cannot be taken off the list would be sent again
+  const writable = (file, save) => { try { save(); return true; } catch (e) { state.notes.push(`${cannotWrite(file, e)}: the cards in it were not sent. Make it writable and settle again.`); return false; } };
+  if (unsent.length && writable(unsentPath, () => writeJSON(unsentPath, unsent))) {
+    for (const e of unsent) if (await deliver(e, d.key, state)) { e.done = true; saveUnsent(); }
+    saveUnsent();
+  }
   const waiting = unsent.filter((e) => !e.done);
-  saveMerged(unsentPath, unsentSeen, waiting);
 
   const list = loadPending(r);
   const seen = new Set(list.map(entryId));
+  const save = () => saveMerged(() => loadPending(r), (v) => savePending(r, v), seen, list.filter((x) => !x.done));
+  const canSend = !list.some((e) => e.card) || writable(pendingFiles(r)[0], () => savePending(r, list));
   let settled = 0;
   for (const e of list) {
     if (e.card) {
-      if (!(await deliver(e, d.key, state))) continue;
+      if (!canSend || !(await deliver(e, d.key, state))) continue;
       seen.add(e.receipt_id);
-      saveMerged(pendingPath(r), seen, list.filter((x) => !x.done)); // written at once, so a crash cannot resend it
+      save(); // written at once, so a crash cannot resend it
     }
+    if (nothingToCheck(e)) { e.done = true; continue; }
     const age = now() - e.ts;
     const send = async (signals) => {
       try { await http("POST", "/v1/outcomes", { receipt_id: e.receipt_id, source: "client", ...(d.key ? {} : { receipt_token: e.token || tokenFor(e.receipt_id) }), ...signals }, d.key); settled++; return true; }
       catch (err) { if (err.status === 404 || err.status === 403) e.done = true; return false; }
     };
+    if (age >= ENTRY_LIFETIME) e.done = true; // the last look
     const sha = findCommit(r, e);
-    if (sha) e.sha = sha;
-    if (sha && e.reported.committed === undefined && (await send({ committed: true }))) e.reported.committed = true;
-    if (!sha && age >= DAY && e.reported.committed === undefined) {
-      if (await send({ committed: false })) { e.reported.committed = false; e.done = true; }
+    if (!sha) {
+      if (age >= NOT_COMMITTED_AFTER && e.reported.committed === undefined && !mayBeCommitted(r, e) && (await send({ committed: false }))) { e.reported.committed = false; e.done = true; }
       continue;
     }
-    if (!sha) continue;
-    if (age >= DAY && !e.reported.ci) {
-      const g = ghSignals(r, sha);
-      if (Object.keys(g).length === 0 || (await send(g))) e.reported.ci = true;
+    e.sha = sha;
+    if (e.reported.committed === undefined && (await send({ committed: true }))) e.reported.committed = true;
+    let ghRetry = false;
+    if (age >= DAY && (e.reported.ci_passed === undefined || e.reported.pr_merged === undefined)) {
+      const g = ghSignals(r, sha, e.reported);
+      ghRetry = g.retry;
+      if (g.unreadable) state.noGh = true;
+      if (Object.keys(g.signals).length) { if (await send(g.signals)) Object.assign(e.reported, g.signals); else ghRetry = true; }
     }
-    if (age >= 7 * DAY && e.reported.survived === undefined) {
+    if (age >= 7 * DAY && (e.reported.survived === undefined || e.reported.rewritten === undefined)) {
       // same rule as `import`: squash-merged or unmerged work is unknown and nothing is sent, never reported as lost
-      const { survived_7d: survived } = survivalEvidence(r, [sha]);
-      if (survived !== undefined && (await send({ survived_7d: survived }))) e.reported.survived = survived;
+      const ev = survivalEvidence(r, [sha]);
+      if (ev.survived_7d !== undefined && e.reported.survived === undefined && (await send({ survived_7d: ev.survived_7d }))) e.reported.survived = ev.survived_7d;
+      if (age >= 14 * DAY && e.reported.rewritten === undefined) {
+        if (ev.rewritten !== undefined) { if (await send({ rewritten: ev.rewritten })) e.reported.rewritten = ev.rewritten; }
+        // reverted, or old enough that blame should have answered and could not: there will be no share to send
+        else if (ev.survived_7d === false || (ev.survived_7d && now() - Number(git(["log", "-1", "--format=%at", sha], r)) >= 14 * DAY)) e.reported.rewritten = null;
+      }
     }
-    if (age >= 14 * DAY && e.reported.rewritten === undefined && git(["merge-base", "--is-ancestor", sha, "HEAD"], r) !== null) {
-      const share = rewrittenShare(r, sha); // blame is only meaningful while the commit is in this history
-      if (share === null || (await send({ rewritten: share }))) { e.reported.rewritten = share; e.done = true; }
-    }
-    if (age >= 30 * DAY) e.done = true; // still not on this branch: stop asking
+    if (e.reported.survived !== undefined && e.reported.rewritten !== undefined && !ghRetry) e.done = true;
   }
   const rest = list.filter((e) => !e.done);
-  saveMerged(pendingPath(r), seen, rest);
-  return { settled, pending: rest.length + waiting.length, ...(state.sent ? { sent: state.sent } : {}) };
+  if (list.length) save();
+  if (state.dropped) state.notes.push(`${state.dropped} unsent card(s) were given up on (over 30 days old, refused by the server, or possibly already received) and will not be sent.`);
+  if (state.noGh && !quiet) {
+    const marker = path.join(path.dirname(pendingFiles(r)[0]), "gh-noted");
+    if (!fs.existsSync(marker)) { state.notes.push(NO_GH_NOTE); try { fs.mkdirSync(path.dirname(marker), { recursive: true }); fs.writeFileSync(marker, ""); } catch { /* said again next time */ } }
+  }
+  return { settled, pending: rest.length + waiting.length, ...(state.sent ? { sent: state.sent } : {}), ...(state.dropped ? { dropped: state.dropped } : {}), ...(state.notes.length ? { note: state.notes.join(" ") } : {}) };
 }
 
 async function outcome(a, flagsKey) {
@@ -637,7 +686,7 @@ async function init(flags) {
     if (fs.existsSync(codexCfg) && !/\[mcp_servers\.ondorio\]/.test(fs.readFileSync(codexCfg, "utf8")))
       out(`\nCodex detected. Codex does not read .mcp.json: add this to ~/.codex/config.toml, then restart Codex:\n\n[mcp_servers.ondorio]\ncommand = "npx"\nargs = ["-y", "ondorio", "mcp"]`);
     if (!flags.hooks) out("Recommended for Claude Code: npx ondorio init --hooks (settles earlier receipts at every session start, so outcomes arrive without you doing anything).");
-  } else out("\nOndorio removed. Pending receipts in .ondorio/ were left in place.");
+  } else out("\nOndorio removed. Pending receipts (.git/ondorio/) and backups (.ondorio/) were left in place.");
 }
 
 // ---------- stdio MCP ----------
@@ -778,7 +827,7 @@ async function main() {
     case "status": { const p = [...loadPending(root()), ...readJSON(unsentPath, [])]; return out(JSON.stringify({ pending: p.length, receipts: p.map((e) => ({ id: entryId(e), ...(e.card ? { unsent: true } : {}), age_days: +((now() - e.ts) / DAY).toFixed(1), committed: e.reported.committed ?? null })) }, null, 2)); }
     case "preflight": case "query": return out(JSON.stringify(await preflight({ task_type: args[0], stack: args[1]?.split(","), size: args[2], variant: opt("variant"), subtype: opt("subtype") }), null, 2));
     case "receipt": { let s = ""; for await (const c of process.stdin) s += c; return out(JSON.stringify(await makeReceipt(JSON.parse(s)))); }
-    case "settle": { try { const r = await settle(); if (!flags.quiet || r.settled) out(JSON.stringify(r)); } catch (e) { if (!flags.quiet) throw e; } return; }
+    case "settle": { try { const r = await settle(process.cwd(), { quiet: flags.quiet }); if (!flags.quiet || r.settled || r.dropped) out(JSON.stringify(r)); } catch (e) { if (!flags.quiet) throw e; } return; }
     case "classify": { const n = (k) => (opt(k) !== undefined && /^\d+$/.test(opt(k)) ? Number(opt(k)) : undefined); return out(JSON.stringify(await classify({ text: args.join(" "), files_changed: n("files"), lines_changed: n("lines"), input_tokens: n("input-tokens") }), null, 2)); }
     case "me": return me(rest.includes("--json"));
     case "config": return configCmd(args);

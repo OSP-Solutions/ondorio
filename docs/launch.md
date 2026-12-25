@@ -39,13 +39,13 @@ How to try it, no account: `npx ondorio import` prints a local report of your pa
 
 Because it ingests data from strangers: answers contain only enums, numbers and curated tags (never contributor text), contributors are reputation-weighted and capped, bursts and duplicates are quarantined, responses are Ed25519-signed, and results only appear once at least 3 independent contributors have data. Limits and the threat model are written down: https://ondorio.com/trust
 
-Honest status: it is new, so there is little data yet and most preflights say "no data" instead of guessing. I imported my own 191 sessions as history; that history carries no weight until git evidence confirms it. Source (MIT): https://github.com/OSP-Solutions/ondorio
+Honest status: it is new, so there is little data yet and most preflights say "no data" instead of guessing. I imported my own 191 sessions as history; that history counts only as low-weight self-report until git evidence confirms it. Source (MIT): https://github.com/OSP-Solutions/ondorio
 
 What I would most like feedback on: the task classification (https://ondorio.com/taxonomy), the trust model, and whether "did it land in git" is a useful enough signal to start from.
 
 ### During the thread
 - Reply to every comment; thank critics, answer plainly. Do not ask anyone to upvote and do not share the link asking for votes.
-- If someone asks "isn't this gameable?": point to /trust (min 3 independent contributors, reputation weighting, quarantine, no weight for imported history), and admit it is not impossible, only costly.
+- If someone asks "isn't this gameable?": point to /trust (min 3 independent contributors, reputation weighting, quarantine, low weight for unverified history), and admit it is not impossible, only costly.
 - If someone says there is no data: agree. That is the honest state; the ask is for contributors.
 
 ### After
@@ -83,7 +83,7 @@ The useful part is the shape, not the numbers: the check is cheap (git, on your 
     npx ondorio import                      # local report, sends nothing
     npx ondorio import --exclude=work-repo  # skip projects
 
-Why I care: I am building Ondorio, an outcome-data service for agents (they ask what worked before a task and record what happened after). Individual reports like this are the single-player version. If many people run it and choose to contribute anonymous cards (enums and numbers only: no prompts, paths, repo names or code; `--contribute` shows the exact payload and asks first), the cells stop being n=2 and the confounding can start to be controlled for by task type and scope. Published results require at least 3 independent contributors, and imported history carries no weight until git evidence confirms it.
+Why I care: I am building Ondorio, an outcome-data service for agents (they ask what worked before a task and record what happened after). Individual reports like this are the single-player version. If many people run it and choose to contribute anonymous cards (enums and numbers only: no prompts, paths, repo names or code; `--contribute` shows the exact payload and asks first), the cells stop being n=2 and the confounding can start to be controlled for by task type and scope. Published results require at least 3 independent contributors, and imported history counts only as low-weight self-report until git evidence confirms it.
 
 Source and data policy (the repo is public, MIT; I build this, so treat it as self-promotion): https://github.com/OSP-Solutions/ondorio (MIT, public) · https://ondorio.com/trust?ref=reddit-claudeai
 
@@ -126,7 +126,7 @@ The useful part is the shape, not the numbers: the check is cheap (git, on your 
     npx ondorio import                      # local report, sends nothing
     npx ondorio import --exclude=work-repo  # skip projects
 
-Why I care: I am building Ondorio, an outcome-data service for agents (they ask what worked before a task and record what happened after). Individual reports like this are the single-player version. If many people run it and choose to contribute anonymous cards (enums and numbers only: no prompts, paths, repo names or code; `--contribute` shows the exact payload and asks first), the cells stop being n=2 and the confounding can start to be controlled for by task type and scope. Published results require at least 3 independent contributors, and imported history carries no weight until git evidence confirms it.
+Why I care: I am building Ondorio, an outcome-data service for agents (they ask what worked before a task and record what happened after). Individual reports like this are the single-player version. If many people run it and choose to contribute anonymous cards (enums and numbers only: no prompts, paths, repo names or code; `--contribute` shows the exact payload and asks first), the cells stop being n=2 and the confounding can start to be controlled for by task type and scope. Published results require at least 3 independent contributors, and imported history counts only as low-weight self-report until git evidence confirms it.
 
 Source and data policy: https://github.com/OSP-Solutions/ondorio (MIT, public) · https://ondorio.com/trust?ref=hn
 

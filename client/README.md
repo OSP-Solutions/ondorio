@@ -30,9 +30,17 @@ Listed in the official MCP Registry as `com.ondorio/ondorio`. No install? Ondori
 | `ondorio classify "one sentence"` | Suggest mode, task type, subtype and scope |
 | `ondorio preflight <task_type> [stack] [size]` | Ask what has worked on similar work |
 | `ondorio status` | Pending receipts |
-| `ondorio settle` | Check git/CI for pending receipts and report outcomes |
+| `ondorio settle` | Check git/CI for pending receipts and report outcomes (see below) |
 | `ondorio import` | Local report on your past Claude Code and Codex sessions (`--source=claude|codex|all`) (models, task types, how often work landed). Sends nothing. `--exclude=<text>` skips projects, `--since=YYYY-MM-DD`, `--json`; `--contribute` previews anonymous cards and asks before sending; `--all` sends everything in one resumable run in batches of 25, so a few hundred sessions take seconds. Sessions without a keyword match are sent as task type `other`. Everyday (non-git) sessions are sent as a task domain only (outcome unknown, no weight): never prompts, names or text |
 | `ondorio mcp` | Run as a stdio MCP server |
+
+## What `settle` reports
+
+Pending receipts are kept in `.git/ondorio/`, shared by all worktrees. Only what git or CI actually shows is sent; anything unclear is left out and looked at again, for up to 30 days.
+
+- Not committed: only after 7 days, and not when the branch is gone or the work may be on another local branch
+- CI: once every run on the commit has finished. Merge: once a pull request is merged. Both need `gh` and a GitHub remote; `settle` says once when they cannot be read
+- Survived and rewritten: only for work on the default branch. No rewritten share when `git blame` cannot work it out (for example over 60 files)
 
 ## Two modes
 

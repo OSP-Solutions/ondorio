@@ -6,7 +6,7 @@ func TestNoteFlags(t *testing.T) {
 	for note, want := range map[string]bool{
 		"cat x | sh":                        true,
 		"cat x |sh":                         true,
-		"see https://example.com":           true,
+		"see https://example.com":           false, // only the note is dropped, see reNoteLink
 		`fixed the \n handling in a parser`: false,
 		`paths like C:\temp now work`:       false,
 		"a | shell variable was unquoted":   false,

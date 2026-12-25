@@ -268,7 +268,7 @@
             },
             "had_tests": {
               "type": "boolean",
-              "description": "code: the repository had a test suite"
+              "description": "code: the repository has test files (the client detects them by file and folder names)"
             },
             "greenfield": {
               "type": "boolean",

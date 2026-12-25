@@ -13,11 +13,14 @@ import zlib from "node:zlib";
 
 const bucket = (n, edges, names) => { for (let i = 0; i < edges.length; i++) if (n <= edges[i]) return names[i]; return names[names.length - 1]; };
 const FILE_B = ["1", "2-3", "4-10", "11-30", "31+"], LOC_B = ["1-19", "20-99", "100-399", "400-1499", "1500+"];
-const LAYERS = [
+// lockfiles and generated or vendored output: not work, so not part of a task's size
+export const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|go\.sum|composer\.lock|gemfile\.lock|poetry\.lock|uv\.lock|pipfile\.lock|podfile\.lock|flake\.lock|mix\.lock|packages\.lock\.json|package\.resolved|gradle\.lockfile|\.terraform\.lock\.hcl)$|\.min\.(js|css)$|\.(js|css)\.map$|(_pb2(_grpc)?\.pyi?|\.pb(\.gw)?\.go|_generated\.go|\.g\.dart|\.freezed\.dart|\.generated\.[a-z]+|\.snap)$|(^|\/)(node_modules|vendor|dist|__generated__|__snapshots__)\//i;
+export const LAYERS = [
   ["tests", /(^|\/)(tests?|specs?|__tests__|e2e)\/|\.(test|spec)\.|_test\.|test_[^/]*\.py$/i], ["database", /(^|\/)(migrations?|schema|prisma|sql|db)\/|\.sql$/i],
   ["infra", /dockerfile|docker-compose|\.tf$|(^|\/)(k8s|helm|terraform|ansible|\.github\/workflows|\.circleci)\//i], ["docs", /\.mdx?$|(^|\/)docs?\//i],
   ["mobile", /(^|\/)(ios|android)\/|\.(swift|kt)$/i], ["build", /(^|\/)(package\.json|pnpm-lock|yarn\.lock|go\.(mod|sum)|cargo\.(toml|lock)|makefile|build\.gradle|pom\.xml|tsconfig|vite\.config|webpack)/i],
-  ["config", /\.(ya?ml|toml|ini|env|json)$|(^|\/)config\//i], ["frontend", /\.(tsx|jsx|vue|svelte|css|scss|html)$|(^|\/)(components|pages|ui|frontend|web|public|styles?)\//i],
+  ["config", /\.(ya?ml|toml|ini|env|json)$|(^|\/)config\//i], // a directory name alone does not make server code frontend: not server languages, not under api/ or server/
+  ["frontend", /\.(tsx|jsx|vue|svelte|css|scss|html)$|^(?!(.*\/)?(api|server)\/)(?!.*\.(go|py|rb|java|rs|php|cs|exs?|scala)$)(.*\/)?(components|pages|ui|frontend|web|public|styles?)\//i],
   ["backend", /\.(go|py|rb|java|rs|php|cs|ex|exs|scala|js|ts)$|(^|\/)(api|server|backend|services?|handlers?|controllers?|routes?|cmd|internal)\//i],
 ];
 // First-prompt keyword rules, most specific first. Coarse on purpose: no match means "unclassified", never a guess.
@@ -71,7 +74,7 @@ function gitEvidence(cwd, startMs, endMs) {
   const files = new Set(); let loc = 0;
   for (const sha of shas.slice(0, 50)) {
     for (const l of (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean)) {
-      const [a, d, f] = l.split("\t"); files.add(f); loc += (/^\d+$/.test(a) ? +a : 0) + (/^\d+$/.test(d) ? +d : 0);
+      const [a, d, f] = l.split("\t"); if (GENERATED.test(f)) continue; files.add(f); loc += (/^\d+$/.test(a) ? +a : 0) + (/^\d+$/.test(d) ? +d : 0);
     }
   }
   const counts = {};
@@ -82,26 +85,30 @@ function gitEvidence(cwd, startMs, endMs) {
   return { isRepo: true, commits: shas.length, scope, remote, shas: shas.slice(0, 20) };
 }
 
-// Did the work stick? Same definitions as the live `settle`: survived_7d = still reachable from HEAD or the default branch and not
-// reverted; rewritten = share of the lines it added that git blame no longer attributes to it two weeks on (falling back to counting later deletions when blame cannot answer). Anything git cannot show (a squash-merge,
-// an unmerged branch, work under a week old) is left out: "unknown" is never reported as a failure. Commit ids stay on this machine.
+// Did the work stick? Same definitions as the live `settle`: survived_7d = on the default branch and not reverted there; rewritten =
+// share of the lines it added that git blame no longer attributes to it two weeks on. Anything git cannot show (a squash-merge, an
+// unmerged branch even while checked out, work under a week old, a share blame cannot work out) is left out: "unknown" is never
+// reported as a failure, and no rewritten share is guessed from other people's deletions. Commit ids stay on this machine.
 const DAY_S = 86400;
-function defaultRef(cwd) {
-  for (const r of ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]) if (git(cwd, ["rev-parse", "--verify", "-q", r]) !== null) return r;
-  return null;
+// The default-branch refs that exist here; only a repository with none of them is judged by what is checked out.
+function mainRefs(cwd) {
+  const refs = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"].filter((r) => git(cwd, ["rev-parse", "--verify", "-q", r]) !== null);
+  return refs.length ? refs : ["HEAD"];
 }
 // How much of what the session added was still attributed to it when the change was two weeks old (git blame at that snapshot).
-// Deletions alone overstate a rewrite in files that other people keep editing: they count every removed line, not only the session's.
-// Returns the share of added lines no longer attributed to the session's commits, or null when blame cannot answer (so the caller falls back).
+// Deletions alone would overstate a rewrite in files that other people keep editing: they count every removed line, not only the session's.
+// Returns the share of added lines no longer attributed to the session's commits, or null when blame cannot answer.
 function blameLoss(cwd, shas, times, ref) {
   const snap = git(cwd, ["rev-list", "-1", `--before=@${Math.max(...times) + 14 * DAY_S}`, ref]);
-  if (!snap) return null;
+  if (!snap || shas.some((sha) => git(cwd, ["merge-base", "--is-ancestor", sha, snap]) === null)) return null; // merged only later
   const mine = new Set(shas.map((s) => s.toLowerCase()));
   const perFile = new Map(); let added = 0;
   for (const sha of shas) {
-    for (const l of (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean)) {
+    for (const l of (git(cwd, ["-c", "core.quotePath=false", "show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean)) {
       const c = l.split("\t");
-      if (/^\d+$/.test(c[0])) { added += Number(c[0]); perFile.set(c[2], true); }
+      if (!/^\d+$/.test(c[0])) continue;
+      if (c[2].includes(" => ")) return null; // a rename: blame cannot be asked for it by that name
+      added += Number(c[0]); perFile.set(c[2], true);
     }
   }
   if (!added || perFile.size > 60) return null;
@@ -114,35 +121,23 @@ function blameLoss(cwd, shas, times, ref) {
   }
   return Math.max(0, Math.min(1, Math.round((1 - kept / added) * 1000) / 1000));
 }
-function addedDeleted(cwd, sha, ref, t) {
-  const added = (git(cwd, ["show", "--numstat", "--format=", sha]) || "").split("\n").filter(Boolean).map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[0]));
-  const total = added.reduce((n, c) => n + Number(c[0]), 0);
-  if (!total) return { added: 0, deleted: 0 };
-  const rows = (git(cwd, ["log", `--since=@${t + 1}`, `--until=@${t + 14 * DAY_S}`, "--format=", "--numstat", sha + ".." + ref, "--", ...added.map((c) => c[2])]) || "").split("\n").filter(Boolean);
-  const deleted = rows.map((l) => l.split("\t")).filter((c) => /^\d+$/.test(c[1])).reduce((n, c) => n + Number(c[1]), 0);
-  return { added: total, deleted };
-}
 export function survivalEvidence(cwd, shas, { now = Date.now() } = {}) {
   if (!cwd || !shas?.length) return {};
-  const refs = ["HEAD", defaultRef(cwd)].filter(Boolean), nowS = Math.floor(now / 1000);
+  const refs = mainRefs(cwd), nowS = Math.floor(now / 1000);
   const times = shas.map((sha) => Number(git(cwd, ["show", "-s", "--format=%at", sha]))).filter(Boolean);
   if (times.length !== shas.length) return {}; // a commit is gone from this clone
   const newest = Math.max(...times);
   if (nowS - newest < 7 * DAY_S) return {};
-  const where = shas.map((sha) => refs.find((r) => git(cwd, ["merge-base", "--is-ancestor", sha, r]) !== null));
+  const on = (sha, r) => git(cwd, ["merge-base", "--is-ancestor", sha, r]) !== null;
   const reverted = shas.some((sha) => refs.some((r) => (git(cwd, ["log", "--format=%H", "--fixed-strings", "--grep=This reverts commit " + sha, r]) || "") !== ""));
   const out = {};
   if (reverted) out.survived_7d = false;
-  else if (where.every(Boolean)) out.survived_7d = true;
+  else if (shas.every((sha) => refs.some((r) => on(sha, r)))) out.survived_7d = true;
   else return out;
   if (out.survived_7d && nowS - newest >= 14 * DAY_S) {
-    const lost = where.every((w) => w === where[0]) ? blameLoss(cwd, shas, times, where[0]) : null;
+    const ref = refs.find((r) => shas.every((sha) => on(sha, r)));
+    const lost = ref ? blameLoss(cwd, shas, times, ref) : null;
     if (lost !== null) out.rewritten = lost;
-    else {
-      let added = 0, deleted = 0;
-      shas.slice(0, 10).forEach((sha, i) => { const r = addedDeleted(cwd, sha, where[i], times[i]); added += r.added; deleted += r.deleted; });
-      if (added) out.rewritten = Math.min(1, Math.round((deleted / added) * 1000) / 1000);
-    }
   }
   return out;
 }
@@ -168,6 +163,9 @@ function toolSignals() {
   } };
 }
 
+// A session's subagents log to <session>/subagents/, next to <session>.jsonl.
+export const subagentLogs = (log) => listFiles(path.join(log.replace(/\.jsonl$/, ""), "subagents"), 2);
+
 async function parseSession(file) {
   const ts = [], byMsg = new Map(), models = {}, tools = toolSignals();
   let cwd = "", prompt = "", userMsgs = 0;
@@ -185,6 +183,12 @@ async function parseSession(file) {
       if (m.model && !m.model.startsWith("<")) models[m.model] = (models[m.model] || 0) + 1;
       if (m.usage) byMsg.set(m.id || o.uuid, m.usage);
       if (!o.isSidechain && Array.isArray(m.content)) for (const b of m.content) if (b?.type === "tool_use") tools.on(b);
+    }
+  }
+  for (const sub of subagentLogs(file)) { // only token counts: keyed by message id, so nothing is counted twice
+    for await (const line of readline.createInterface({ input: fs.createReadStream(sub, { encoding: "utf8" }), crlfDelay: Infinity })) {
+      let o; try { o = JSON.parse(line); } catch { continue; }
+      if (o.type === "assistant" && o.message?.usage) byMsg.set(o.message.id || o.uuid, o.message.usage);
     }
   }
   const tok = { in: 0, out: 0, cached: 0 };

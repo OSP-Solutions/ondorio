@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.7.3",
+    "version": "0.7.4",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
@@ -88,7 +88,7 @@
             "items": {
               "type": "string"
             },
-            "description": "tags from /v1/taxonomy"
+            "description": "tags from /v1/taxonomy; others are dropped and listed in dropped_tags"
           },
           "failure_tags": {
             "type": "array",
@@ -344,6 +344,7 @@
           {
             "name": "budget_usd",
             "in": "query",
+            "description": "spending limit in US dollars; models over it, or with unknown cost, are not recommended",
             "schema": {
               "type": "number"
             }

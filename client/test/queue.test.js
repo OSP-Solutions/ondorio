@@ -46,7 +46,8 @@ const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 for (const variant of ["code", "normal"]) {
   test(`an unreachable server keeps a ${variant} card and the next settle sends it exactly once`, async () => {
     const { repo, config, env } = setup();
-    const file = variant === "code" ? path.join(repo, ".ondorio", "pending.json") : path.join(config, "unsent.json");
+    const file = variant === "code" ? path.join(repo, ".git", "ondorio", "pending.json") : path.join(config, "unsent.json");
+    fs.writeFileSync(path.join(repo, "work.js"), "x\n"); // uncommitted work, so there is something to check later
     const q = json(await run(["receipt"], repo, { ...env, ...DEAD }, card(variant)));
     assert.equal(q.queued, true);
     assert.equal(read(file).length, 1);
@@ -71,7 +72,7 @@ test("a card the server may have stored, or rejected, is not queued", async () =
     const { srv, url } = await server(status);
     try {
       assert.equal((await run(["receipt"], repo, { ...env, ONDORIO_API: url }, card("code"))).code, 1);
-      assert.ok(!fs.existsSync(path.join(repo, ".ondorio", "pending.json")));
+      assert.ok(!fs.existsSync(path.join(repo, ".git", "ondorio", "pending.json")));
     } finally { srv.close(); }
   }
 });

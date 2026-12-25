@@ -144,7 +144,7 @@ type cellProgress struct {
 // closestCells lists the task types nearest to a published result, with their contributor counts (counts only, never per-model figures).
 func (s *Store) cellProgress() []cellProgress {
 	rs, err := s.db.Query(`SELECT r.variant, r.task_type,
-		MIN(COUNT(DISTINCT COALESCE(NULLIF(r.repo_hash,''), r.device_id)), COUNT(DISTINCT r.device_id)) AS n
+		` + contributorsSQL + ` AS n
 		FROM receipt r WHERE r.status='ok' GROUP BY r.variant, r.task_type ORDER BY n DESC, COUNT(*) DESC LIMIT 200`)
 	if err != nil {
 		return nil

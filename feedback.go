@@ -48,6 +48,9 @@ func (s *Server) newFeedbackURL(receiptID string) string {
 // receiptExtra is the body of a receipt response shared by REST and MCP.
 func (s *Server) receiptExtra(id string, c *Card) map[string]any {
 	x := map[string]any{"receipt_id": id, "outcome_reporting": "optional; ondorio_outcome (POST /v1/outcomes) accepts observed results for this receipt_id"}
+	if len(c.droppedTags) > 0 {
+		x["dropped_tags"] = c.droppedTags // not in the taxonomy (see /v1/taxonomy); the card was recorded without them
+	}
 	if len(c.stackNorm) > 0 {
 		x["normalized"] = map[string]any{"stack": c.stackNorm}
 	}
@@ -101,12 +104,8 @@ func (s *Server) hFeedbackGet(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	b.WriteString(`<h1>Was the AI's answer useful?</h1><p>One tap helps others learn which models work for everyday tasks. No account, no text, nothing about you is stored.</p>
 <form method="post"><fieldset><legend>If you used it, how much did you change by hand?</legend>`)
-	for i, e := range editedShares {
-		chk := ""
-		if i == 0 {
-			chk = " checked"
-		}
-		fmt.Fprintf(&b, `<label><input type="radio" name="edited" value="%v"%s> %s</label>`, e.Value, chk, e.Label)
+	for _, e := range editedShares { // nothing preselected: an untouched form must not record an answer the person did not give
+		fmt.Fprintf(&b, `<label><input type="radio" name="edited" value="%v"> %s</label>`, e.Value, e.Label)
 	}
 	b.WriteString(`</fieldset><button name="answer" value="up" type="submit">Yes, useful</button><button name="answer" value="down" type="submit">No, not useful</button></form>`)
 	feedbackPage(w, 200, b.String())

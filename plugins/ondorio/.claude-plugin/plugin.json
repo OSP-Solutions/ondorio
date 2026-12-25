@@ -1,6 +1,6 @@
 {
   "name": "ondorio",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Look up how similar AI tasks turned out, and publish an anonymous result card only when you approve it after the work is verified.",
   "author": {
     "name": "OSP Solutions",

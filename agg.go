@@ -32,14 +32,18 @@ func evaluate(r *recRow) (success bool, weight float64, verified bool) {
 	}
 	switch {
 	case r.accepted != nil || r.reused != nil: // general variant: was the output actually used?
-		ok := (r.accepted == nil || *r.accepted) && (r.reused == nil || *r.reused) && (r.edited == nil || *r.edited < 0.5)
+		// an accepted output stays accepted when it was not reused; reuse decides only when nothing says whether it was accepted
+		used := r.accepted != nil && *r.accepted || r.accepted == nil && *r.reused
+		ok := used && (r.edited == nil || *r.edited < 0.5)
 		return ok, w, r.client
+	case r.ci != nil && !*r.ci: // failed CI outranks survival: broken work that stayed in the tree is not a success
+		return false, w, r.client
 	case r.surv != nil:
 		ok := *r.surv && (r.rewritten == nil || *r.rewritten < 0.5)
 		return ok, w, r.client
 	case r.committed != nil && !*r.committed:
 		return false, w, r.client
-	case r.ci != nil && !*r.ci:
+	case r.pr != nil && !*r.pr && r.ci != nil: // passing checks on a change that was not merged are not a success
 		return false, w, r.client
 	case (r.pr != nil && *r.pr) || (r.ci != nil && *r.ci):
 		return true, w, r.client
@@ -108,8 +112,8 @@ func median(v []float64) float64 {
 	return (v[n/2-1] + v[n/2]) / 2
 }
 
-// A contributor count is the smaller of "distinct repos" and "distinct devices". One device reporting from many repos is still one
-// contributor; one repo reported by many devices is still one repo. Either way it cannot be inflated by splitting.
+// A contributor count is the smaller of "distinct repos" and "distinct devices", so one device reporting from many repos is still one
+// contributor. Repository hashes are salted per device key: devices count as one repository only when they share a key (ONDORIO_KEY).
 func independentCount(repos, devices int) int {
 	if repos < devices {
 		return repos
@@ -324,7 +328,10 @@ func pickRecommended(models []ModelRow, budget float64) (rec any, note string) {
 	var cand []*ModelRow
 	for i := range models {
 		m := &models[i]
-		if budget > 0 && m.CostP50 != nil {
+		if budget > 0 {
+			if m.CostP50 == nil { // unknown cost cannot be shown to fit
+				continue
+			}
 			ok := *m.CostP50 <= budget
 			m.WithinBudget = &ok
 			if !ok {
@@ -335,7 +342,7 @@ func pickRecommended(models []ModelRow, budget float64) (rec any, note string) {
 	}
 	switch {
 	case len(cand) == 0:
-		return nil, "no model with enough evidence is within the budget"
+		return nil, "no model with enough evidence has a known cost within the budget"
 	case len(cand) == 1:
 		// nothing to compare it with, so it must at least succeed more often than not
 		if cand[0].Success <= 0.5 {

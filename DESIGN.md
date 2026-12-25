@@ -23,7 +23,7 @@
 ## 2. Core loop (as specified) — with design tightening
 
 1. **Preflight** `ondorio_preflight(fingerprint)` → ranked, structured advice.
-2. **Receipt** `ondorio_receipt(card)` → returns `receipt_id`; client writes it to `.ondorio/pending.json`.
+2. **Receipt** `ondorio_receipt(card)` → returns `receipt_id`; client writes it to `ondorio/pending.json` in the git common directory.
 3. **Ondorio** at next session start: client checks pending receipts, **computes outcomes locally from git/CI**, submits `outcome` events. Agent only has to run one tool (`ondorio_settle`), and a SessionStart hook can run it with no agent involvement at all.
 
 Key design decision: **outcome checking is deterministic code in the client, not LLM reasoning.** The agent is only the trigger. This is cheaper, more reliable, and harder to spoof casually.
@@ -81,7 +81,7 @@ Distilled **locally**; raw prompts and code never leave. Enumerated fields where
 │     ▼                                    │                             │
 │  ondorio (npm, 0 deps) ◄───────────────┘                             │
 │   • distills task card      • reads git/CI → outcomes                  │
-│   • scrubs secrets          • .ondorio/pending.json                  │
+│   • scrubs secrets          • .git/ondorio/pending                   │
 └───────────────┬────────────────────────────────────────────────────────┘
                 │ HTTPS, JSON, gzip, batched, offline queue
                 ▼
@@ -268,7 +268,7 @@ Everything works as plain HTTP or a **remote MCP server** (`POST https://ondorio
 
 - **Names:** variant `code` = Code mode, variant `normal` = Normal mode (formerly `general`, still accepted as input; stored rows migrated). Each mode has a marketing page (`/code-mode`, `/normal-mode`) and a results hub (`/code`, `/normal`).
 - **Classification beyond "size M, type refactor":** task type, subtype (kind of work), scope buckets (code: files, lines, layers, tests, greenfield; normal: input size, output type) and four context dimensions: `spec` (clear/partial/vague), `autonomy` (one-shot/guided/interactive), and for normal mode `grounding` (none/provided/search) and `audience` (self/team/customers/public/expert).
-- **Preflight ladder:** every combination of the dimensions the caller supplied is tried, most specific first, dropping context, then stack, then scope, then subtype. The response reports `match.level`.
+- **Preflight ladder:** every combination of the dimensions the caller supplied is tried, most specific first, dropping context, then stack, then scope, then subtype. A match needs 3 reports to be preferred over a broader one; when none has 3, the most specific with any reports answers. The response reports `match.level`.
 - **Classifier:** `POST /v1/classify` scores a one-sentence description against a keyword lexicon (deterministic, no model, nothing stored) and returns the class plus `preflight_params`. The installed client additionally measures code scope from `git diff`.
 - **Done since:** consent-gated GA4, Phase 2 trust work, content pages (/docs, /agents, /trust, /taxonomy), removal of empty leaderboards (result pages 404 until a cell has data), npm client 0.2.0 prepared.
 - **Not built:** proof-of-work for device creation, server-side verification of client claims, monetization.

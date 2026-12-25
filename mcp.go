@@ -20,7 +20,7 @@ const scopeSchema = `{"type":"object","description":"how much changed or how big
 "files":{"type":"string","enum":["1","2-3","4-10","11-30","31+"],"description":"code: bucket for the number of files changed"},
 "loc":{"type":"string","enum":["1-19","20-99","100-399","400-1499","1500+"],"description":"code: bucket for lines added plus removed"},
 "layers":{"type":"array","items":{"type":"string","enum":["frontend","backend","database","infra","tests","docs","config","mobile","build"]},"maxItems":5,"description":"code: parts of the system touched, most affected first"},
-"had_tests":{"type":"boolean","description":"code: the repository had a test suite"},"greenfield":{"type":"boolean","description":"code: a new project (few commits) rather than an established one"},
+"had_tests":{"type":"boolean","description":"code: the repository has test files (the client detects them by file and folder names)"},"greenfield":{"type":"boolean","description":"code: a new project (few commits) rather than an established one"},
 "spec":{"type":"string","enum":["clear","partial","vague"],"description":"how well specified the task was"},"autonomy":{"type":"string","enum":["one-shot","guided","interactive"],"description":"one-shot = agent ran alone; guided = occasional steering; interactive = back-and-forth"},
 "grounding":{"type":"string","enum":["none","provided","search"],"description":"normal only: no sources, sources were given, or the web was searched"},"audience":{"type":"string","enum":["self","team","customers","public","expert"],"description":"normal only: who the output was for"},
 "input":{"type":"string","enum":["<1k","1k-10k","10k-50k","50k-200k","200k+"],"description":"normal only: bucket for the input size in tokens"},

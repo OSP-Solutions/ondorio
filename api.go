@@ -115,7 +115,8 @@ type Card struct {
 	DerivedFrom  string   `json:"derived_from"` // optional: where the approach came from: own | ondorio | docs | other
 	Measured     []string `json:"measured"`     // optional: which of tokens/duration were measured by the client rather than estimated by the agent
 
-	stackNorm map[string]string // stack tokens rewritten to their canonical spelling by validateCard (original -> canonical); reported back as a hint
+	stackNorm   map[string]string   // stack tokens rewritten to their canonical spelling by validateCard (original -> canonical); reported back as a hint
+	droppedTags map[string][]string // tags not in the taxonomy, left out of the card and reported back
 }
 
 type OutcomeReq struct {
@@ -230,12 +231,9 @@ func validateCard(c *Card) *apiErr {
 		return e
 	}
 	if c.Size == "" {
-		c.Size = deriveSize(c.Variant, &c.Scope)
-		if c.Size == "" {
-			c.Size = "M" // size is optional in both modes (a receipt with only the four required fields is accepted); unknown means medium
-		}
+		c.Size = deriveSize(c.Variant, &c.Scope) // optional; stays empty when nothing says, and then matches no size filter
 	}
-	if !in(sizes, c.Size) {
+	if c.Size != "" && !in(sizes, c.Size) {
 		return bad("size must be one of %v", sizes)
 	}
 	if !in(selfOutcomes, c.SelfOutcome) {
@@ -253,10 +251,11 @@ func validateCard(c *Card) *apiErr {
 	var stack []string
 	for _, t := range c.Stack {
 		t = strings.ToLower(strings.TrimSpace(t))
-		if !reStack.MatchString(t) {
+		canon := normStack(t)
+		if !reStack.MatchString(canon) {
 			return bad("stack token %q invalid", t)
 		}
-		if canon := normStack(t); canon != t { // "ts" and "typescript" are one stack
+		if canon != t { // "ts" and "typescript" are one stack
 			if c.stackNorm == nil {
 				c.stackNorm = map[string]string{}
 			}
@@ -271,10 +270,11 @@ func validateCard(c *Card) *apiErr {
 	if len(c.Stack) == 0 && c.Variant == variantCode {
 		c.Stack = []string{"unknown"} // stack is a nice-to-have; a missing one must not block a receipt
 	}
-	if err := checkTags(c.Approach, approachFor(c.Variant), "approach"); err != nil {
+	var err *apiErr
+	if c.Approach, err = c.knownTags(c.Approach, approachFor(c.Variant), "approach"); err != nil {
 		return err
 	}
-	if err := checkTags(c.FailureTags, failuresFor(c.Variant), "failure_tags"); err != nil {
+	if c.FailureTags, err = c.knownTags(c.FailureTags, failuresFor(c.Variant), "failure_tags"); err != nil {
 		return err
 	}
 	if c.Tokens.In < 0 || c.Tokens.Out < 0 || c.Tokens.Cached < 0 || c.Tokens.In > 1e9 || c.Tokens.Out > 1e9 || c.Tokens.Cached > 1e9 {
@@ -322,16 +322,23 @@ func validateCard(c *Card) *apiErr {
 	return nil
 }
 
-func checkTags(tags []string, allowed map[string]string, name string) *apiErr {
-	if len(tags) > 8 {
-		return bad("%s max 8 tags", name)
-	}
+// knownTags keeps the tags that are in the taxonomy and notes the rest for the response: one invented tag must not cost the receipt.
+func (c *Card) knownTags(tags []string, allowed map[string]string, name string) ([]string, *apiErr) {
+	var keep []string
 	for _, t := range tags {
-		if _, ok := allowed[t]; !ok {
-			return bad("%s tag %q not in taxonomy (see /v1/taxonomy)", name, t)
+		if _, ok := allowed[t]; ok {
+			keep = append(keep, t)
+			continue
 		}
+		if c.droppedTags == nil {
+			c.droppedTags = map[string][]string{}
+		}
+		c.droppedTags[name] = append(c.droppedTags[name], t)
 	}
-	return nil
+	if len(keep) > 8 {
+		return nil, bad("%s max 8 tags", name)
+	}
+	return keep, nil
 }
 
 func validateOutcome(o *OutcomeReq) *apiErr {
@@ -490,6 +497,9 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 			c.DurationS, durSrc = int(d), "inferred"
 		}
 	}
+	if reNoteLink.MatchString(c.ApproachNote) && !reNoteFlags.MatchString(c.ApproachNote) {
+		c.ApproachNote = ""
+	}
 	fp := fingerprint(c)
 	var reason string
 	if strings.HasPrefix(dev, "an_") { // one-off identity: burst limits live in the address limiter, duplicates are counted across all anonymous cards
@@ -623,6 +633,9 @@ func checkClassification(variant *string, task, subtype, size, files, loc string
 	return nil
 }
 
+// narrowLevelMin is how many reports a narrower match needs before it is preferred over a broader one.
+const narrowLevelMin = 3
+
 // stackHints tells a caller what was done to the stack tokens it sent, the way ignored_fields does for unknown fields.
 type stackHints struct {
 	Normalized map[string]string // sent -> canonical, e.g. ts -> typescript
@@ -649,10 +662,11 @@ func parseStack(raw []string) ([]string, stackHints, *apiErr) {
 		if t == "" {
 			continue
 		}
-		if !reStack.MatchString(t) {
+		c := normStack(t)
+		if !reStack.MatchString(c) {
 			return nil, h, bad("stack token %q invalid", t)
 		}
-		if c := normStack(t); c != t {
+		if c != t {
 			if h.Normalized == nil {
 				h.Normalized = map[string]string{}
 			}
@@ -716,6 +730,9 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 		if q.Device != "" { // personal scope: one contributor, full weight, every report counts
 			rep, minN = func(string) (float64, bool) { return 1, true }, 1
 		}
+		// The most specific level wins only with narrowLevelMin reports, so one narrow report does not hide a larger pool. When no
+		// level has that many, the most specific one with anything answers.
+		var thin any
 		for _, l := range levels {
 			f := filter{variant: q.Variant, task: q.Task}
 			parts := []string{"task"}
@@ -784,7 +801,15 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 			if rec == nil && why != "" {
 				out["recommendation_note"] = why
 			}
-			return envelope("ondorio.preflight", out), nil
+			if a.Receipts >= narrowLevelMin {
+				return envelope("ondorio.preflight", out), nil
+			}
+			if thin == nil {
+				thin = envelope("ondorio.preflight", out)
+			}
+		}
+		if thin != nil {
+			return thin, nil
 		}
 		none := map[string]any{
 			"match": nil, "models": []ModelRow{}, "recommended": nil,
@@ -1009,6 +1034,14 @@ func jsonFields(t reflect.Type) []string {
 // MCP callers are models that routinely add a field (say "notes" or "project"); losing a receipt over that costs more than ignoring it.
 func lenientJSON(body []byte, v any) ([]string, *apiErr) {
 	var ignored []string
+	var doc any
+	num := json.NewDecoder(bytes.NewReader(body))
+	num.UseNumber()
+	if num.Decode(&doc) == nil && !num.More() {
+		if pruneUnknown(doc, reflect.TypeOf(v), "", &ignored); len(ignored) > 0 {
+			body, _ = json.Marshal(doc)
+		}
+	}
 	for i := 0; i < 32; i++ {
 		dec := json.NewDecoder(bytes.NewReader(body))
 		dec.DisallowUnknownFields()
@@ -1034,12 +1067,56 @@ func lenientJSON(body []byte, v any) ([]string, *apiErr) {
 	return ignored, bad("invalid JSON: too many unknown fields")
 }
 
+// pruneUnknown removes object keys, at any depth, that t has no field for, and records their dotted names.
+func pruneUnknown(doc any, t reflect.Type, path string, ignored *[]string) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch d := doc.(type) {
+	case []any:
+		if t.Kind() == reflect.Slice {
+			for _, e := range d {
+				pruneUnknown(e, t.Elem(), path, ignored)
+			}
+		}
+	case map[string]any:
+		if t.Kind() != reflect.Struct {
+			return
+		}
+		fields := map[string]reflect.Type{}
+		for _, f := range reflect.VisibleFields(t) {
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "-" || f.Anonymous && name == "" {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			fields[strings.ToLower(name)] = f.Type // encoding/json matches names without regard to case
+		}
+		keys := make([]string, 0, len(d))
+		for k := range d {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if ft, ok := fields[strings.ToLower(k)]; ok {
+				pruneUnknown(d[k], ft, path+k+".", ignored)
+			} else {
+				delete(d, k)
+				*ignored = append(*ignored, path+k)
+			}
+		}
+	}
+}
+
 var reVerDot = regexp.MustCompile(`(\d)\.(\d)`)
+var reModelDate = regexp.MustCompile(`[-@](20\d{6}|20\d\d-\d\d-\d\d)$`) // a release date: claude-x-20250929, gpt-x-2025-08-07
 
 // canonModel folds spellings of one model id together: "claude-sonnet-5.5", "Claude Sonnet 5.5" and "claude-sonnet-5-5" are one model, and
-// a trailing "-latest" is not part of the name. Importers already write the hyphen form, so that is the canonical one.
+// neither a trailing "-latest" nor a release date is part of the name. Importers already write the hyphen form, so that is the canonical one.
 func canonModel(m string) string {
-	m = normTok(m)
+	m = reModelDate.ReplaceAllString(normTok(m), "")
 	for reVerDot.MatchString(m) {
 		m = reVerDot.ReplaceAllString(m, "$1-$2")
 	}
@@ -1101,11 +1178,10 @@ func bearer(r *http.Request) string {
 
 func (s *Server) ip(r *http.Request) string {
 	if s.cfg.TrustProxy {
-		if v := r.Header.Get("CF-Connecting-IP"); v != "" {
-			return v
-		}
-		if v := r.Header.Get("X-Forwarded-For"); v != "" {
-			return strings.TrimSpace(strings.Split(v, ",")[0])
+		// Only the last X-Forwarded-For entry was written by our proxy; anything before it, and any other header, is the client's word.
+		if v := r.Header.Values("X-Forwarded-For"); len(v) > 0 {
+			p := strings.Split(v[len(v)-1], ",")
+			return strings.TrimSpace(p[len(p)-1])
 		}
 	}
 	h, _, err := net.SplitHostPort(r.RemoteAddr)

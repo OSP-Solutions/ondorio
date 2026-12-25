@@ -55,7 +55,7 @@ Repo (MIT): https://github.com/OSP-Solutions/ondorio · site and trust model: ht
 
 **Replies to have ready**
 - "What exactly is sent?" Only the card `--contribute` previews, after you say yes. https://ondorio.com/privacy
-- "Isn't this gameable?" Possible but costly: 3 independent contributors (the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, imported history has no weight without git evidence. https://ondorio.com/trust
+- "Isn't this gameable?" Possible but costly: 3 independent contributors (the smaller of distinct repos and distinct devices), per-contributor caps, new devices weigh less for two weeks, imported history is low-weight self-report without git evidence. https://ondorio.com/trust
 - "Show me the data." Little yet; the post says so.
 - "How much did Claude Code really do?" Answer with your real split; do not overstate.
 

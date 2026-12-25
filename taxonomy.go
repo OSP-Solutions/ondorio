@@ -67,7 +67,8 @@ func sortedKeys(m map[string]string) []string {
 // stackAliases folds common spellings of one language or framework into a single canonical token, so "ts" and "typescript" are
 // one stack. Without it a minimum of three independent contributors per result is reached later than it should be.
 var stackAliases = map[string]string{
-	"ts": "typescript", "tsx": "typescript", "js": "javascript", "jsx": "javascript", "node": "nodejs", "node.js": "nodejs",
+	".net": "dotnet",
+	"ts":   "typescript", "tsx": "typescript", "js": "javascript", "jsx": "javascript", "node": "nodejs", "node.js": "nodejs",
 	"py": "python", "python3": "python", "golang": "go", "rs": "rust", "rb": "ruby", "kt": "kotlin", "cs": "csharp", "c#": "csharp",
 	"cpp": "c++", "next": "nextjs", "next.js": "nextjs", "nuxt": "nuxtjs", "nuxt.js": "nuxtjs", "react.js": "react", "reactjs": "react",
 	"vue.js": "vue", "vuejs": "vue", "angularjs": "angular", "postgresql": "postgres", "pg": "postgres", "k8s": "kubernetes",

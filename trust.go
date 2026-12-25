@@ -16,7 +16,7 @@ import (
 
 const (
 	burstPerHour   = 40   // live receipts from one device in an hour before the rest are quarantined
-	burstImported  = 300  // backdated (imported history) receipts per device per hour; they carry no weight without git evidence
+	burstImported  = 300  // backdated (imported history) receipts per device per hour; they weigh like other self-reports until git evidence arrives
 	dailyLive      = 500  // live receipts per device per rolling 24h (imported history is counted separately)
 	dailyImported  = 2000 // imported receipts per device per rolling 24h
 	dupLimit       = 2    // identical cards from one device in 24h before further copies are quarantined
@@ -28,7 +28,10 @@ const (
 	repBadFactor   = 0.25 // weight multiplier for hostile devices
 )
 
-var reNoteFlags = regexp.MustCompile(`(?i)(https?://|ignore (all |any )?(previous|prior|above)|system prompt|you are now|run (this|the following)|curl |wget |\|\s*sh\b|<script)`)
+// A link only loses the note it sits in (notes are never shown to agents); instruction-like text sets the whole card aside.
+var reNoteLink = regexp.MustCompile(`(?i)https?://`)
+
+var reNoteFlags = regexp.MustCompile(`(?i)(ignore (all |any )?(previous|prior|above)|system prompt|you are now|run (this|the following)|curl |wget |\|\s*sh\b|<script)`)
 
 // fingerprint identifies a card's content (not its note) for duplicate detection.
 func fingerprint(c *Card) string {
