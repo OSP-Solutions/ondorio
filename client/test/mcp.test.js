@@ -19,7 +19,7 @@ function stubApi() {
       const body = JSON.stringify(obj);
       const h = { "content-type": "application/json" };
       if (signed) {
-        const ts = "1700000000";
+        const ts = String(Math.floor(Date.now() / 1000));
         const sig = sign(null, Buffer.from(`ondorio-v1\n${ts}\n${req.url}\n${body}`), privateKey).toString("base64url");
         h["x-ondorio-signature"] = `v1; kid=k1; ts=${ts}; sig=${sig}`;
       }

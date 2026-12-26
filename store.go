@@ -37,6 +37,14 @@ CREATE TABLE IF NOT EXISTS receipt_latest(
 CREATE TABLE IF NOT EXISTS feedback_link(
   token_hash TEXT PRIMARY KEY, receipt_id TEXT NOT NULL, exp INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS feedback_rec ON feedback_link(receipt_id);
+-- what is left of a deleted keyed receipt, so deleting cannot reset daily limits or a low-reputation mark; no content, purged after badWindow
+CREATE TABLE IF NOT EXISTS receipt_gone(device_id TEXT NOT NULL, rcv INTEGER NOT NULL, imported INTEGER NOT NULL, bad INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS gone_dev ON receipt_gone(device_id, rcv);
+-- why a check has, or lacks, a result: the latest value per field and source. Kept apart from outcome, so it never counts as one.
+CREATE TABLE IF NOT EXISTS outcome_status(receipt_id TEXT NOT NULL, source TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL,
+  ts INTEGER NOT NULL, PRIMARY KEY(receipt_id, source, field));
+-- daily totals by fixed names (preflights, declined or lost cards, ignored field names); nothing about any sender
+CREATE TABLE IF NOT EXISTS day_count(day INTEGER NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, name));
 `
 
 func openStore(path string) (*Store, error) {
@@ -63,9 +71,14 @@ func migrate(db *sql.DB) error {
 			{"io_in", "TEXT NOT NULL DEFAULT ''"}, {"io_out", "TEXT NOT NULL DEFAULT ''"},
 			{"status", "TEXT NOT NULL DEFAULT 'ok'"}, {"qreason", "TEXT NOT NULL DEFAULT ''"}, {"fp", "TEXT NOT NULL DEFAULT ''"},
 			{"spec", "TEXT NOT NULL DEFAULT ''"}, {"autonomy", "TEXT NOT NULL DEFAULT ''"}, {"grounding", "TEXT NOT NULL DEFAULT ''"}, {"audience", "TEXT NOT NULL DEFAULT ''"}, {"tok_src", "TEXT NOT NULL DEFAULT ''"}, {"dur_src", "TEXT NOT NULL DEFAULT ''"}, {"derived", "TEXT NOT NULL DEFAULT ''"}, {"rcv", "INTEGER NOT NULL DEFAULT 0"}, {"imported", "INTEGER NOT NULL DEFAULT 0"}, {"token_hash", "TEXT NOT NULL DEFAULT ''"}, {"tok_cached", "INTEGER NOT NULL DEFAULT 0"},
-			{"client_id", "TEXT NOT NULL DEFAULT ''"}, {"requested_model", "TEXT NOT NULL DEFAULT ''"}, {"approvals", "INTEGER"}, {"wait_s", "INTEGER"}, {"retry_of", "TEXT NOT NULL DEFAULT ''"}, {"prompted_by", "TEXT NOT NULL DEFAULT ''"}},
+			{"client_id", "TEXT NOT NULL DEFAULT ''"}, {"requested_model", "TEXT NOT NULL DEFAULT ''"}, {"approvals", "INTEGER"}, {"wait_s", "INTEGER"}, {"retry_of", "TEXT NOT NULL DEFAULT ''"}, {"prompted_by", "TEXT NOT NULL DEFAULT ''"},
+			{"model_raw", "TEXT NOT NULL DEFAULT ''"}, {"model_norm", "INTEGER NOT NULL DEFAULT 0"}, {"observed_model", "TEXT NOT NULL DEFAULT ''"}, {"harness_version", "TEXT NOT NULL DEFAULT ''"}, {"extra", "TEXT NOT NULL DEFAULT ''"},
+			// why a stack or size is absent ("missing"), or that the size was worked out from scope ("derived")
+			{"stack_state", "TEXT NOT NULL DEFAULT ''"}, {"size_state", "TEXT NOT NULL DEFAULT ''"}},
 		"device":  {{"kind", "TEXT NOT NULL DEFAULT 'device'"}},
 		"outcome": {{"accepted", "INTEGER"}, {"edited", "REAL"}, {"reused", "INTEGER"}},
+		// which signals came from a git check or the rating link (bit per signal), and whether sources disagree; NULL until rebuilt from the history
+		"receipt_latest": {{"by_client", "INTEGER"}, {"by_human", "INTEGER"}, {"by_late", "INTEGER NOT NULL DEFAULT 0"}, {"disputed", "INTEGER"}},
 	}
 	for table, cols := range add {
 		have := map[string]bool{}
@@ -117,23 +130,234 @@ func foldStackAliases(db *sql.DB) error {
 	return nil
 }
 
-// backfillLatest fills receipt_latest from the outcome history the first time it is seen empty (databases from before the table existed).
+// outcomeCols are the outcome signals; their order is the order of the source bits (bCommitted...).
+var outcomeCols = []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten", "accepted", "edited", "reused"}
+
+// backfillLatest (re)builds receipt_latest from the outcome history for receipts that have no row or one missing a derived column.
 func backfillLatest(db *sql.DB) error {
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM receipt_latest`).Scan(&n); err != nil || n > 0 {
+	rs, err := db.Query(`SELECT DISTINCT o.receipt_id FROM outcome o JOIN receipt r ON r.id=o.receipt_id
+		LEFT JOIN receipt_latest l ON l.receipt_id=o.receipt_id WHERE l.by_client IS NULL OR l.disputed IS NULL`)
+	if err != nil {
 		return err
 	}
-	cols := []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten", "accepted", "edited", "reused"}
-	var sel []string
-	for _, c := range cols {
-		sel = append(sel, latest(c))
+	defer rs.Close()
+	var ids []string
+	for rs.Next() {
+		var id string
+		if err := rs.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
 	}
-	_, err := db.Exec(`INSERT OR IGNORE INTO receipt_latest(receipt_id,` + strings.Join(cols, ",") + `,client,human)
-		SELECT r.id,` + strings.Join(sel, ",") + `,
-		COALESCE((SELECT MAX(source='client') FROM outcome o WHERE o.receipt_id=r.id),0),
-		COALESCE((SELECT MAX(source='human') FROM outcome o WHERE o.receipt_id=r.id),0)
-		FROM receipt r WHERE EXISTS(SELECT 1 FROM outcome o WHERE o.receipt_id=r.id)`)
+	if err := rs.Err(); err != nil {
+		return err
+	}
+	rs.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if err := refreshLatest(tx, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// signal is the current value of one outcome signal, with who sent it and when.
+type signal struct {
+	val    any
+	rank   int
+	source string
+	ts     int64
+}
+
+// outcomeRec is one stored outcome row; vals follows outcomeCols.
+type outcomeRec struct {
+	id, ts int64
+	source string
+	vals   []any
+}
+
+// readHistory returns a receipt's outcome rows, oldest first.
+func readHistory(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, receiptID string) ([]outcomeRec, error) {
+	rs, err := q.Query(`SELECT id,source,ts,`+strings.Join(outcomeCols, ",")+` FROM outcome WHERE receipt_id=? ORDER BY id`, receiptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var out []outcomeRec
+	for rs.Next() {
+		r := outcomeRec{vals: make([]any, len(outcomeCols))}
+		dst := []any{&r.id, &r.source, &r.ts}
+		for i := range r.vals {
+			dst = append(dst, &r.vals[i])
+		}
+		if err := rs.Scan(dst...); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rs.Err()
+}
+
+// rankSignals reads a receipt's history. Each signal is ranked on its own: the value from the most trusted source that sent it (git
+// checks from the client, then the rating link, then the agent or a late rating) wins, and the newest among equals. A signal a
+// stronger source did not send is kept. Indexes follow outcomeCols.
+func rankSignals(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, receiptID string) ([]signal, error) {
+	hist, err := readHistory(q, receiptID)
+	if err != nil {
+		return nil, err
+	}
+	return rankReports(hist), nil
+}
+
+func rankReports(hist []outcomeRec) []signal {
+	out := make([]signal, len(outcomeCols))
+	for _, r := range hist {
+		n := map[string]int{"client": 2, "human": 1}[r.source]
+		for i, v := range r.vals {
+			if v != nil && (out[i].val == nil || n >= out[i].rank) {
+				out[i] = signal{v, n, r.source, r.ts}
+			}
+		}
+	}
+	return out
+}
+
+// isYesNo is false for the two shares (rewritten, edited).
+func isYesNo(i int) bool { return outcomeCols[i] != "rewritten" && outcomeCols[i] != "edited" }
+
+// disputedReports is true when two sources gave opposite answers to the same yes/no signal that counts for this kind of work
+// (reused does not; accepted does not for code).
+func disputedReports(hist []outcomeRec, code bool) bool {
+	type said struct {
+		source string
+		v      any
+	}
+	for i, name := range outcomeCols {
+		if !isYesNo(i) || name == "reused" || code && name == "accepted" {
+			continue
+		}
+		seen := map[said]bool{}
+		for _, r := range hist {
+			v := r.vals[i]
+			if v == nil || seen[said{r.source, v}] {
+				continue
+			}
+			for o := range seen {
+				if o.source != r.source && o.v != v {
+					return true
+				}
+			}
+			seen[said{r.source, v}] = true
+		}
+	}
+	return false
+}
+
+// outcomeKeep is how many outcome rows a receipt may hold before the repeated ones are removed.
+const outcomeKeep = 32
+
+// stillNeeded lists the rows that say something no newer row of the same source says: the newest of each yes/no answer and of each
+// share. Ranking and disputes come out the same from these alone. They are at most 14 per source (six yes/no signals with two
+// answers, two shares), so nothing is ever refused and a stronger source can always add its own.
+func stillNeeded(hist []outcomeRec) []any {
+	type key struct {
+		source string
+		signal int
+		v      any
+	}
+	seen := map[key]bool{}
+	var keep []any
+	for j := len(hist) - 1; j >= 0; j-- {
+		r, needed := hist[j], false
+		for i, v := range r.vals {
+			if v == nil {
+				continue
+			}
+			k := key{r.source, i, nil}
+			if isYesNo(i) {
+				k.v = v
+			}
+			if !seen[k] {
+				seen[k], needed = true, true
+			}
+		}
+		if needed {
+			keep = append(keep, r.id)
+		}
+	}
+	return keep
+}
+
+// refreshLatest rewrites a receipt's row in receipt_latest, and first trims a history that has grown long with repeats.
+func refreshLatest(tx *sql.Tx, receiptID string) error {
+	hist, err := readHistory(tx, receiptID)
+	if err != nil {
+		return err
+	}
+	if len(hist) > outcomeKeep {
+		if keep := stillNeeded(hist); len(keep) > 0 && len(keep) < len(hist) {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(keep)), ",")
+			if _, err := tx.Exec(`DELETE FROM outcome WHERE receipt_id=? AND id NOT IN (`+ph+`)`, append([]any{receiptID}, keep...)...); err != nil {
+				return err
+			}
+		}
+	}
+	var variant string
+	if err := tx.QueryRow(`SELECT variant FROM receipt WHERE id=?`, receiptID).Scan(&variant); err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	sig := rankReports(hist)
+	args := []any{receiptID}
+	var byClient, byHuman, byLate uint8
+	for i, x := range sig {
+		args = append(args, x.val)
+		switch {
+		case x.val == nil:
+		case x.rank == 2:
+			byClient |= 1 << i
+		case x.rank == 1:
+			byHuman |= 1 << i
+		case x.source == "late":
+			byLate |= 1 << i
+		}
+	}
+	args = append(args, byClient != 0, byHuman != 0, byClient, byHuman, byLate, disputedReports(hist, variant == variantCode))
+	_, err = tx.Exec(`INSERT OR REPLACE INTO receipt_latest(receipt_id,`+strings.Join(outcomeCols, ",")+`,client,human,by_client,by_human,by_late,disputed)
+		VALUES(?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
 	return err
+}
+
+// insertStatus keeps the latest value of each status field a report carried, per source.
+func (s *Store) insertStatus(receiptID string, ts int64, o *OutcomeReq) error {
+	for _, f := range o.statusFields() {
+		if len(*f.raw) == 0 {
+			continue
+		}
+		if _, err := s.db.Exec(`INSERT INTO outcome_status(receipt_id,source,field,value,ts) VALUES(?,?,?,?,?)
+			ON CONFLICT(receipt_id,source,field) DO UPDATE SET value=excluded.value, ts=excluded.ts`, receiptID, o.Source, f.name, string(*f.raw), ts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// treatment reads back how a stored card was treated, for a resend whose first answer was lost.
+func (s *Store) treatment(id string) map[string]any {
+	var status, reason, self, derived string
+	var anon bool
+	if s.db.QueryRow(`SELECT status,qreason,self_outcome,derived,device_id LIKE 'an\_%' ESCAPE '\' FROM receipt WHERE id=?`, id).Scan(&status, &reason, &self, &derived, &anon) != nil {
+		return nil
+	}
+	return treatment(status, reason, self, derived, anon)
 }
 
 func (s *Store) createDevice(id, keyHash string, ts int64) error {
@@ -162,10 +386,11 @@ func (s *Store) deviceByReceiptToken(receiptID, hash string) (string, bool) {
 	return dev, true
 }
 
-// anonDupCount counts identical cards among all anonymous receipts since the given time.
+// anonDupCount counts identical cards that were accepted among all anonymous receipts since the given time. Copies already set aside
+// are left out, so they do not keep the shared allowance full.
 func (s *Store) anonDupCount(fp string, since int64) int {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE fp=? AND device_id LIKE 'an\_%' ESCAPE '\' AND COALESCE(NULLIF(rcv,0),ts)>=?`, fp, since).Scan(&n)
+	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE fp=? AND status='ok' AND device_id LIKE 'an\_%' ESCAPE '\' AND COALESCE(NULLIF(rcv,0),ts)>=?`, fp, since).Scan(&n)
 	return n
 }
 
@@ -200,11 +425,11 @@ func (s *Store) insertReceipt(r receiptRec) error {
 	ly, _ := json.Marshal(append([]string{}, c.Scope.Layers...))
 	_, err = tx.Exec(`INSERT INTO receipt(id,ts,device_id,repo_hash,task_type,size,model,harness,
 		tokens_in,tokens_out,duration_s,cost_usd,approach,ftags,note,self_outcome,
-		variant,subtype,files_b,loc_b,layers,had_tests,greenfield,io_in,io_out,spec,autonomy,grounding,audience,status,qreason,fp,tok_src,dur_src,derived,rcv,imported,tok_cached,client_id,requested_model,approvals,wait_s,retry_of,prompted_by)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		variant,subtype,files_b,loc_b,layers,had_tests,greenfield,io_in,io_out,spec,autonomy,grounding,audience,status,qreason,fp,tok_src,dur_src,derived,rcv,imported,tok_cached,client_id,requested_model,approvals,wait_s,retry_of,prompted_by,model_raw,model_norm,observed_model,harness_version,extra,stack_state,size_state)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.TS, r.DeviceID, c.RepoHash, c.TaskType, c.Size, c.Model, c.Harness,
 		c.Tokens.In, c.Tokens.Out, c.DurationS, c.CostUSD, string(ap), string(ft), c.ApproachNote, c.SelfOutcome,
-		c.Variant, c.Subtype, c.Scope.Files, c.Scope.LOC, string(ly), nb(c.Scope.HadTests), nb(c.Scope.Greenfield), c.Scope.Input, c.Scope.Output, c.Scope.Spec, c.Scope.Autonomy, c.Scope.Grounding, c.Scope.Audience, r.Status, r.QReason, r.FP, r.TokSrc, r.DurSrc, c.DerivedFrom, r.RCV, r.Imported, c.Tokens.Cached, c.ClientID, c.RequestedModel, c.Approvals, c.WaitS, c.RetryOf, c.PromptedBy)
+		c.Variant, c.Subtype, c.Scope.Files, c.Scope.LOC, string(ly), nb(c.Scope.HadTests), nb(c.Scope.Greenfield), c.Scope.Input, c.Scope.Output, c.Scope.Spec, c.Scope.Autonomy, c.Scope.Grounding, c.Scope.Audience, r.Status, r.QReason, r.FP, r.TokSrc, r.DurSrc, c.DerivedFrom, r.RCV, r.Imported, c.Tokens.Cached, c.ClientID, c.RequestedModel, c.Approvals, c.WaitS, c.RetryOf, c.PromptedBy, c.modelRaw, modelNormVersion, c.ObservedModel, c.HarnessVersion, c.stored(), c.stackState(), c.sizeState())
 	if err != nil {
 		return err
 	}
@@ -235,6 +460,84 @@ func (s *Store) receiptOwner(id string) (string, bool) {
 	return d, true
 }
 
+// outranked lists the signals of a report that will change nothing: a stronger source already sent the same signal, or its
+// signals already decide success or failure, or the signal does not apply to code work. edited and reused of normal work also
+// feed their own figures, so only the first of those reasons applies to them.
+func (s *Store) outranked(receiptID string, o *OutcomeReq) []string {
+	var variant string
+	if s.db.QueryRow(`SELECT variant FROM receipt WHERE id=?`, receiptID).Scan(&variant) != nil {
+		return nil
+	}
+	have := make([]any, len(outcomeCols))
+	var byClient, byHuman uint8
+	dst := []any{}
+	for i := range have {
+		dst = append(dst, &have[i])
+	}
+	err := s.db.QueryRow(`SELECT `+strings.Join(outcomeCols, ",")+`,COALESCE(by_client,0),COALESCE(by_human,0) FROM receipt_latest WHERE receipt_id=?`, receiptID).
+		Scan(append(dst, &byClient, &byHuman)...)
+	code := variant == variantCode
+	cur := recRow{byClient: byClient, byHuman: byHuman}
+	if err == nil {
+		b := func(v any) *bool {
+			n, ok := v.(int64)
+			if !ok {
+				return nil
+			}
+			x := n == 1
+			return &x
+		}
+		f := func(v any) *float64 {
+			switch n := v.(type) {
+			case float64:
+				return &n
+			case int64:
+				x := float64(n)
+				return &x
+			}
+			return nil
+		}
+		cur.committed, cur.ci, cur.pr, cur.surv, cur.rewritten = b(have[0]), b(have[1]), b(have[2]), b(have[3]), f(have[4])
+		if !code {
+			cur.accepted, cur.edited, cur.reused = b(have[5]), f(have[6]), b(have[7])
+		}
+	}
+	decidedBy := -1
+	for _, t := range []struct {
+		mask uint8
+		rank int
+	}{{byClient, 2}, {byClient | byHuman, 1}, {0xff, 0}} {
+		if _, decided := verdict(cur.only(t.mask)); decided {
+			decidedBy = t.rank
+			break
+		}
+	}
+	rank := map[string]int{"client": 2, "human": 1}[o.Source]
+	sent := []bool{o.Committed != nil, o.CIPassed != nil, o.PRMerged != nil, o.Survived7d != nil, o.Rewritten != nil, o.Accepted != nil, o.Edited != nil, o.Reused != nil}
+	var out []string
+	for i, name := range outcomeCols {
+		if !sent[i] {
+			continue
+		}
+		bit := uint8(1) << i
+		held := -1
+		switch {
+		case have[i] == nil:
+		case byClient&bit != 0:
+			held = 2
+		case byHuman&bit != 0:
+			held = 1
+		default:
+			held = 0
+		}
+		ownFigure := !code && (bit == bEdited || bit == bReused)
+		if held > rank || decidedBy > rank && !ownFigure || code && bit >= bAccepted {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (s *Store) insertOutcome(receiptID string, ts int64, o *OutcomeReq) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -246,29 +549,7 @@ func (s *Store) insertOutcome(receiptID string, ts int64, o *OutcomeReq) error {
 		nb(o.Accepted), o.Edited, nb(o.Reused)); err != nil {
 		return err
 	}
-	// receipt_latest holds the signals of the most trusted source that has reported on a receipt: git checks from the client, then the
-	// rating link, then the agent. A better source replaces what a weaker one said, the same source updates its newest non-null values,
-	// and a weaker one stays in the history only. So an agent cannot overturn a git check or a rating, or borrow their weight.
-	client, human := 0, 0
-	switch o.Source {
-	case "client":
-		client = 1
-	case "human":
-		human = 1
-	}
-	const newRank, oldRank = "(excluded.client*2+excluded.human)", "(receipt_latest.client*2+receipt_latest.human)"
-	var set []string
-	for _, c := range []string{"committed", "ci_passed", "pr_merged", "survived_7d", "rewritten", "accepted", "edited", "reused"} {
-		set = append(set, c+"=CASE WHEN "+newRank+">"+oldRank+" THEN excluded."+c+" WHEN "+newRank+"="+oldRank+
-			" THEN COALESCE(excluded."+c+", receipt_latest."+c+") ELSE receipt_latest."+c+" END")
-	}
-	for _, c := range []string{"client", "human"} {
-		set = append(set, c+"=CASE WHEN "+newRank+">"+oldRank+" THEN excluded."+c+" ELSE receipt_latest."+c+" END")
-	}
-	if _, err := tx.Exec(`INSERT INTO receipt_latest(receipt_id,committed,ci_passed,pr_merged,survived_7d,rewritten,accepted,edited,reused,client,human)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(receipt_id) DO UPDATE SET `+strings.Join(set, ", "),
-		receiptID, nb(o.Committed), nb(o.CIPassed), nb(o.PRMerged), nb(o.Survived7d), o.Rewritten, nb(o.Accepted), o.Edited, nb(o.Reused), client, human); err != nil {
+	if err := refreshLatest(tx, receiptID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -286,6 +567,7 @@ func nb(b *bool) any {
 
 // recRow is one receipt with its latest outcome signals and the attributes a query can filter on.
 type recRow struct {
+	id                      string
 	dev                     string
 	model, indep, self      string
 	cost                    float64
@@ -293,9 +575,11 @@ type recRow struct {
 	approach, ftags         []string
 	committed, ci, pr, surv *bool
 	accepted, reused        *bool
+	byLate                  uint8 // signals that came from a rating given after its link expired
 	rewritten, edited       *float64
 	client                  bool
 	human                   bool   // a person (not software or the agent) gave the signal, via a feedback link
+	byClient, byHuman       uint8  // which signals each of those two sources sent (bCommitted...)
 	derived                 string // where the approach came from (own|ondorio|docs|other|"")
 	anon                    bool   // sent without a device key
 	imported                bool   // imported history
@@ -304,6 +588,11 @@ type recRow struct {
 	subtype, size, files, loc           string
 	spec, autonomy, grounding, audience string
 	stack                               []string
+	durSrc                              string // how the duration was come by: reported, measured or inferred
+	wait                                *int   // seconds spent waiting for a person, when sent
+	match                               string // how the client tied its commit to the task
+	raw                                 string // the model id as the sender spelled it; "" on receipts stored before it was kept
+	disputed                            bool   // two sources gave opposite answers to the same yes/no signal
 }
 
 type filter struct {
@@ -311,6 +600,7 @@ type filter struct {
 	stack                                    []string // a row must carry all of these tokens
 	since                                    int64
 	device                                   string // only this device's receipts (scope "me")
+	id                                       string // only this receipt
 	Ctx
 }
 
@@ -368,12 +658,20 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 		where = append(where, "r.device_id=?")
 		args = append(args, f.device)
 	}
+	if f.id != "" {
+		where = append(where, "r.id=?")
+		args = append(args, f.id)
+	}
 	q := `SELECT r.device_id, r.model, COALESCE(NULLIF(r.repo_hash,''), r.device_id), r.self_outcome, r.cost_usd, r.duration_s,
-		r.approach, r.ftags, l.committed, l.ci_passed, l.pr_merged, l.survived_7d, l.rewritten, l.accepted, l.edited, l.reused,
-		COALESCE(l.client,0), COALESCE(l.human,0), r.ts, r.derived,
+		r.approach, r.ftags, l.committed, l.ci_passed, l.pr_merged, l.survived_7d, l.rewritten,
+		CASE WHEN r.variant<>'code' THEN l.accepted END, CASE WHEN r.variant<>'code' THEN l.edited END, CASE WHEN r.variant<>'code' THEN l.reused END,
+		COALESCE(l.client,0), COALESCE(l.human,0), COALESCE(l.by_client,0), COALESCE(l.by_human,0), COALESCE(l.by_late,0), r.ts, r.derived,
 		r.subtype, r.size, r.files_b, r.loc_b, r.spec, r.autonomy, r.grounding, r.audience,
-		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),''), r.device_id LIKE 'an\_%' ESCAPE '\', r.imported
-		FROM receipt r LEFT JOIN receipt_latest l ON l.receipt_id=r.id WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.ts DESC LIMIT 200000`
+		COALESCE((SELECT group_concat(s.token) FROM receipt_stack s WHERE s.receipt_id=r.id),''), r.device_id LIKE 'an\_%' ESCAPE '\', r.imported, r.id, r.model_raw,
+		COALESCE(l.disputed,0), r.dur_src, r.wait_s, COALESCE(TRIM(m.value,'"'),'')
+		FROM receipt r LEFT JOIN receipt_latest l ON l.receipt_id=r.id
+		LEFT JOIN outcome_status m ON m.receipt_id=r.id AND m.source='client' AND m.field='match'
+		WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.ts DESC LIMIT 200000`
 	rs, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -383,12 +681,16 @@ func (s *Store) rows(f filter) ([]recRow, error) {
 	for rs.Next() {
 		var r recRow
 		var ap, ft, stk string
-		var c, ci, pr, sv, acc, reu sql.NullInt64
+		var c, ci, pr, sv, acc, reu, wait sql.NullInt64
 		var rw, ed sql.NullFloat64
 		var cl, hu, an, imp int
-		if err := rs.Scan(&r.dev, &r.model, &r.indep, &r.self, &r.cost, &r.dur, &ap, &ft, &c, &ci, &pr, &sv, &rw, &acc, &ed, &reu, &cl, &hu, &r.ts, &r.derived,
-			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk, &an, &imp); err != nil {
+		if err := rs.Scan(&r.dev, &r.model, &r.indep, &r.self, &r.cost, &r.dur, &ap, &ft, &c, &ci, &pr, &sv, &rw, &acc, &ed, &reu, &cl, &hu, &r.byClient, &r.byHuman, &r.byLate, &r.ts, &r.derived,
+			&r.subtype, &r.size, &r.files, &r.loc, &r.spec, &r.autonomy, &r.grounding, &r.audience, &stk, &an, &imp, &r.id, &r.raw, &r.disputed, &r.durSrc, &wait, &r.match); err != nil {
 			return nil, err
+		}
+		if wait.Valid {
+			w := int(wait.Int64)
+			r.wait = &w
 		}
 		json.Unmarshal([]byte(ap), &r.approach)
 		json.Unmarshal([]byte(ft), &r.ftags)
@@ -422,6 +724,8 @@ type Stats struct {
 	Devices   int `json:"devices"`
 	Verified  int `json:"receipts_with_verified_outcome"`
 	Anonymous int `json:"anonymous_receipts"`
+	// SetAside counts stored receipts that were set aside, by reason; the reasons are the fixed ones of assess.
+	SetAside map[string]int `json:"set_aside"`
 }
 
 func (s *Store) stats() Stats {
@@ -430,6 +734,12 @@ func (s *Store) stats() Stats {
 	s.db.QueryRow(`SELECT COUNT(*) FROM device WHERE kind<>'anon'`).Scan(&st.Devices)
 	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id LIKE 'an\_%' ESCAPE '\'`).Scan(&st.Anonymous)
 	s.db.QueryRow(`SELECT COUNT(DISTINCT receipt_id) FROM outcome WHERE source='client'`).Scan(&st.Verified)
+	st.SetAside = map[string]int{}
+	for _, reason := range []string{"burst", "duplicate", "implausible-speed", "implausible-cost"} {
+		var n int
+		s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE status='quarantined' AND qreason=?`, reason).Scan(&n)
+		st.SetAside[reason] = n
+	}
 	return st
 }
 
@@ -437,7 +747,7 @@ type combo struct{ Task, Stack string }
 
 // combos lists task/stack pairs with at least minN receipts, for sitemap pages.
 func (s *Store) combos(minN int) []combo {
-	rs, err := s.db.Query(`SELECT r.task_type, s.token FROM receipt r JOIN receipt_stack s ON s.receipt_id=r.id WHERE r.status='ok'
+	rs, err := s.db.Query(`SELECT r.task_type, s.token FROM receipt r JOIN receipt_stack s ON s.receipt_id=r.id WHERE r.status='ok' AND s.token<>'unknown'
 		GROUP BY r.task_type, s.token HAVING `+contributorsSQL+`>=? LIMIT 2000`, minN)
 	if err != nil {
 		return nil
@@ -498,11 +808,15 @@ type devStat struct {
 	Total, Bad int
 }
 
-// deviceStats returns, per device, when it registered and how many of its receipts were quarantined.
-func (s *Store) deviceStats() map[string]devStat {
+// deviceStats returns, per device, when it registered and how many of the receipts it sent since the given time were quarantined.
+// Receipts deleted since then still count. Burst receipts are left out altogether (a parallel fleet on one key is not hostile,
+// and must not dilute the share either); a duplicate counts as sent but not as bad.
+func (s *Store) deviceStats(since int64) map[string]devStat {
 	out := map[string]devStat{}
-	rs, err := s.db.Query(`SELECT d.id, d.created, COUNT(r.id), COALESCE(SUM(r.status='quarantined' AND r.qreason<>'duplicate'),0)
-		FROM device d LEFT JOIN receipt r ON r.device_id=d.id WHERE d.kind<>'anon' GROUP BY d.id`)
+	rs, err := s.db.Query(`SELECT d.id, d.created, COUNT(r.device_id), COALESCE(SUM(r.bad),0) FROM device d LEFT JOIN (
+			SELECT device_id, status='quarantined' AND qreason<>'duplicate' AS bad FROM receipt WHERE COALESCE(NULLIF(rcv,0),ts)>=?1 AND qreason<>'burst'
+			UNION ALL SELECT device_id, bad FROM receipt_gone WHERE rcv>=?1 AND bad>=0) r ON r.device_id=d.id
+		WHERE d.kind<>'anon' GROUP BY d.id`, since)
 	if err != nil {
 		return out
 	}
@@ -522,18 +836,22 @@ func (s *Store) countSince(dev string, since int64) int {
 	return n
 }
 
+// sentSince lists the receive times of a device's receipts of one kind (live 0, imported 1) since a time, deleted ones included.
+const sentSince = `(SELECT COALESCE(NULLIF(rcv,0),ts) AS t FROM receipt WHERE device_id=?1 AND imported=?2 AND COALESCE(NULLIF(rcv,0),ts)>=?3
+	UNION ALL SELECT rcv FROM receipt_gone WHERE device_id=?1 AND imported=?2 AND rcv>=?3)`
+
 // countSinceKind counts receipts received since the given time that are imported history (or not): live bursts and imports
-// are limited separately, so importing history does not use up a device's live budget.
+// are limited separately, so importing history does not use up a device's live budget. Deleting a receipt does not give it back.
 func (s *Store) countSinceKind(dev string, since int64, imported int) int {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM receipt WHERE device_id=? AND imported=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, dev, imported, since).Scan(&n)
+	s.db.QueryRow(`SELECT COUNT(*) FROM `+sentSince, dev, imported, since).Scan(&n)
 	return n
 }
 
 // oldestRcv is the receive time of the oldest receipt of a kind (live 0, imported 1) from this device since the given time, or 0.
 func (s *Store) oldestRcv(dev string, since int64, imported int) int64 {
 	var t sql.NullInt64
-	s.db.QueryRow(`SELECT MIN(COALESCE(NULLIF(rcv,0),ts)) FROM receipt WHERE device_id=? AND imported=? AND COALESCE(NULLIF(rcv,0),ts)>=?`, dev, imported, since).Scan(&t)
+	s.db.QueryRow(`SELECT MIN(t) FROM `+sentSince, dev, imported, since).Scan(&t)
 	return t.Int64
 }
 
@@ -571,7 +889,7 @@ func (s *Store) forgetDevice(id string) (int, error) {
 	}
 	defer tx.Rollback()
 	mine := `(SELECT id FROM receipt WHERE device_id=?)`
-	for _, t := range []string{"outcome", "receipt_latest", "receipt_stack", "feedback_link"} {
+	for _, t := range []string{"outcome", "outcome_status", "receipt_latest", "receipt_stack", "feedback_link"} {
 		col := "receipt_id"
 		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE `+col+` IN `+mine, id); err != nil {
 			return 0, err
@@ -581,11 +899,57 @@ func (s *Store) forgetDevice(id string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`DELETE FROM device WHERE id=?`, id); err != nil {
-		return 0, err
+	for _, q := range []string{`DELETE FROM receipt_gone WHERE device_id=?`, `DELETE FROM device WHERE id=?`} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return 0, err
+		}
 	}
 	n, _ := res.RowsAffected()
 	return int(n), tx.Commit()
+}
+
+// countedFailure is true when the receipt counts as a failure in results. A set-aside one counts as nothing.
+func (s *Store) countedFailure(id string) bool {
+	var task string
+	if s.db.QueryRow(`SELECT task_type FROM receipt WHERE id=?`, id).Scan(&task) != nil {
+		return false
+	}
+	rows, err := s.rows(filter{task: task, id: id})
+	if err != nil || len(rows) != 1 {
+		return false
+	}
+	score, weight, _ := evaluate(&rows[0])
+	return weight > 0 && score == 0
+}
+
+// deleteReceipt removes one receipt and everything derived from it; false when there is no such receipt. A keyed receipt leaves a
+// content-free mark (see receipt_gone); a keyless one takes its one-off identity with it.
+func (s *Store) deleteReceipt(id string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM outcome WHERE receipt_id=?`,
+		`DELETE FROM outcome_status WHERE receipt_id=?`,
+		`DELETE FROM receipt_latest WHERE receipt_id=?`,
+		`DELETE FROM receipt_stack WHERE receipt_id=?`,
+		`DELETE FROM feedback_link WHERE receipt_id=?`,
+		`INSERT INTO receipt_gone(device_id,rcv,imported,bad) SELECT device_id, COALESCE(NULLIF(rcv,0),ts), imported,
+			CASE WHEN qreason='burst' THEN -1 ELSE status='quarantined' AND qreason<>'duplicate' END FROM receipt WHERE id=? AND device_id NOT LIKE 'an\_%' ESCAPE '\'`,
+		`DELETE FROM device WHERE kind='anon' AND id=(SELECT device_id FROM receipt WHERE id=?)`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return false, err
+		}
+	}
+	res, err := tx.Exec(`DELETE FROM receipt WHERE id=?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, tx.Commit()
 }
 
 // ---------- feedback links ----------
@@ -604,9 +968,4 @@ func (s *Store) feedbackLink(hash string) (receiptID string, exp int64, uses int
 
 func (s *Store) useFeedbackLink(hash string) {
 	s.db.Exec(`UPDATE feedback_link SET uses=uses+1 WHERE token_hash=?`, hash)
-}
-
-// latest is the newest non-null value of one outcome column for receipt r (used to backfill receipt_latest from old outcome history).
-func latest(col string) string {
-	return `(SELECT ` + col + ` FROM outcome o WHERE o.receipt_id=r.id AND o.` + col + ` IS NOT NULL ORDER BY o.id DESC LIMIT 1)`
 }

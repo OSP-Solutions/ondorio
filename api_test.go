@@ -21,6 +21,7 @@ func testServer(t *testing.T, minN int) (*httptest.Server, *Server) {
 	s := newServer(Config{Origin: "https://ondorio.com", MinN: minN, CacheSecs: 0}, st)
 	s.write, s.read, s.newDv = newLimiter(1000, 1000), newLimiter(1000, 1000), newLimiter(1000, 1000)
 	s.anonLive, s.anonImp = newLimiter(1000, 1000), newLimiter(1000, 1000)
+	s.regDay = newLimiter(1000, 1000)
 	return httptest.NewServer(s.routes(testSite())), s
 }
 

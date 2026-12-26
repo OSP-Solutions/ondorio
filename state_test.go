@@ -15,7 +15,7 @@ func TestStatePage(t *testing.T) {
 	defer ts.Close()
 	ts.Config.Handler = s.routes(testSite())
 	code, body, _ := get(t, ts.URL+"/state", googlebot)
-	if code != 200 || !strings.Contains(body, "State of the data") || !strings.Contains(body, "out of 0 recorded from 0 contributors") ||
+	if code != 200 || !strings.Contains(body, "State of the data") || !strings.Contains(body, "out of 0 recorded. Senders with a device key: 0") ||
 		!strings.Contains(body, "no task type has results yet") || !strings.Contains(body, `rel="canonical" href="https://ondorio.com/state"`) {
 		t.Fatalf("empty state page: %d\n%s", code, body[:min(len(body), 1200)])
 	}

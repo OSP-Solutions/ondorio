@@ -27,7 +27,7 @@ import (
 type Config struct {
 	Addr, DB, Origin string
 	MinN, CacheSecs  int
-	IndexMinN        int  // reports a result page needs before search engines may index it and the sitemap lists it
+	IndexMinN        int  // reports a result page needs before search engines may index it; contributors needed for /state and the sitemap to list it
 	AnonLiveHour     int  // anonymous (keyless) live receipts per hashed-address bucket per hour
 	AnonImportDay    int  // anonymous imported receipts per hashed-address bucket per day, separate from the live limit
 	AnonDupDay       int  // identical anonymous cards accepted per 24h before further copies are set aside
@@ -40,14 +40,22 @@ type Config struct {
 	GSCFile          string // Search Console HTML-file verification file name, e.g. google0123456789abcdef.html (optional)
 }
 
+// regPerAddrDay is how many device keys one address bucket may create per day.
+const regPerAddrDay = 20
+
+// anonDupAddrDay is how many identical keyless cards one address bucket may add per day. The bucket is a salted hash kept in memory only.
+const anonDupAddrDay = 5
+
 type Server struct {
 	cfg       Config
 	st        *Store
 	read      *limiter
 	write     *limiter
 	newDv     *limiter
+	regDay    *limiter // device keys per hashed-address bucket per day
 	anonLive  *limiter
 	anonImp   *limiter
+	anonDup   *limiter // identical keyless cards per hashed-address bucket, so one sender cannot use up the shared allowance
 	bsalt     []byte
 	adminFail *limiter
 	pages     *limiter
@@ -56,6 +64,7 @@ type Server struct {
 	rec       *Recorder
 	pmu       sync.Mutex
 	pre       map[string]int64 // device id -> time of its last preflight, used to infer duration when a receipt omits it
+	runs      map[string]run   // run_id -> the preflight it was given to (see run.go)
 	cmu       sync.Mutex
 	cache     map[string]cacheEnt
 }
@@ -103,6 +112,9 @@ type Card struct {
 		In     int `json:"in"`
 		Out    int `json:"out"`
 		Cached int `json:"cached"`
+		// CacheWrite is the part of In written to the cache; Scope says which sessions the figures cover. Checked like CardExtras.
+		CacheWrite json.RawMessage `json:"cache_write,omitempty"`
+		Scope      json.RawMessage `json:"scope,omitempty"`
 	} `json:"tokens"`
 	DurationS    int      `json:"duration_s"`
 	CostUSD      float64  `json:"cost_usd_est"`
@@ -122,10 +134,38 @@ type Card struct {
 	WaitS          *int   `json:"wait_s,omitempty"`          // seconds spent waiting for a person
 	RetryOf        string `json:"retry_of,omitempty"`        // receipt_id of an earlier attempt at the same task
 	PromptedBy     string `json:"prompted_by,omitempty"`     // "report_link": sent from a "Report one of these" link
+	// what the client read from the session log, next to the declared model and harness; stored only, never shown to others
+	ObservedModel  string `json:"observed_model,omitempty"`
+	HarnessVersion string `json:"harness_version,omitempty"`
 
+	CardExtras // optional fields, see extras.go
+
+	treatment   map[string]any      // how the card was treated, for the answer
+	aliased     map[string]string   // field names that were accepted under another name
 	setAside    string              // why the card was set aside, when the sender may be told
 	stackNorm   map[string]string   // stack tokens rewritten to their canonical spelling by validateCard (original -> canonical); reported back as a hint
-	droppedTags map[string][]string // tags not in the taxonomy, left out of the card and reported back
+	droppedTags map[string][]string // values left out of the card and reported back: unknown tags, unusable stack tokens or observed fields
+	modelRaw    string              // model as the sender spelled it, stored next to the canonical id
+	noteRemoved bool                // the note was not stored (web link or instruction-like text)
+	addr        string              // keyless cards only: the sender's in-memory address bucket, never stored
+	sizeDerived bool                // size was worked out from scope, not sent
+}
+
+func (c *Card) stackState() string {
+	if len(c.Stack) == 0 && c.Variant == variantCode {
+		return "missing"
+	}
+	return ""
+}
+
+func (c *Card) sizeState() string {
+	switch {
+	case c.Size == "":
+		return "missing"
+	case c.sizeDerived:
+		return "derived"
+	}
+	return ""
 }
 
 type OutcomeReq struct {
@@ -141,6 +181,10 @@ type OutcomeReq struct {
 	Reused     *bool    `json:"reused"`   // general: the output was used again later
 	// ReceiptToken authorizes an outcome for one anonymous receipt (returned with it) when no device key is available.
 	ReceiptToken string `json:"receipt_token"`
+
+	OutcomeStatus // why a check has, or lacks, a result; see extras.go
+
+	droppedTags map[string][]string // status values left out and reported back
 }
 
 func newServer(cfg Config, st *Store) *Server {
@@ -161,9 +205,11 @@ func newServer(cfg Config, st *Store) *Server {
 	return &Server{cfg: cfg, st: st, bsalt: salt,
 		anonLive:  newLimiter(float64(cfg.AnonLiveHour)/3600, 30),
 		anonImp:   newLimiter(float64(cfg.AnonImportDay)/86400, float64(cfg.AnonImportDay)),
+		anonDup:   newLimiter(anonDupAddrDay/86400.0, anonDupAddrDay),
 		read:      newLimiter(2, 60),
 		write:     newLimiter(1, 30),
 		newDv:     newLimiter(10.0/3600, 5),
+		regDay:    newLimiter(regPerAddrDay/86400.0, regPerAddrDay),
 		adminFail: newLimiter(5.0/60, 5),
 		pages:     newLimiter(20, 300),
 		rec:       newRecorder(st),
@@ -217,6 +263,9 @@ func validateCard(c *Card) *apiErr {
 	}
 	c.Variant = normVariant(normTok(c.Variant))
 	c.TaskType, c.Subtype, c.Size = normTok(c.TaskType), normTok(c.Subtype), strings.ToUpper(strings.TrimSpace(c.Size))
+	if raw := strings.TrimSpace(c.Model); c.modelRaw == "" && reModelRaw.MatchString(raw) {
+		c.modelRaw = raw // validateCard runs twice for keyless cards; the first call sees the sender's spelling
+	}
 	c.SelfOutcome, c.Model, c.Harness = normTok(c.SelfOutcome), canonModel(c.Model), normTok(c.Harness)
 	if c.Variant == "" {
 		c.Variant = variantGeneral // the default variant is for prompts and non-code tasks
@@ -241,6 +290,7 @@ func validateCard(c *Card) *apiErr {
 	}
 	if c.Size == "" {
 		c.Size = deriveSize(c.Variant, &c.Scope) // optional; stays empty when nothing says, and then matches no size filter
+		c.sizeDerived = c.Size != ""
 	}
 	if c.Size != "" && !in(sizes, c.Size) {
 		return bad("size must be one of %v", sizes)
@@ -261,8 +311,14 @@ func validateCard(c *Card) *apiErr {
 	for _, t := range c.Stack {
 		t = strings.ToLower(strings.TrimSpace(t))
 		canon := normStack(t)
-		if !reStack.MatchString(canon) {
-			return bad("stack token %q invalid", t)
+		if canon == "unknown" { // says nothing: stored as no stack, not as a tag
+			continue
+		}
+		if !reStack.MatchString(canon) { // one bad token must not cost the receipt
+			if t != "" {
+				c.drop("stack", t)
+			}
+			continue
 		}
 		if canon != t { // "ts" and "typescript" are one stack
 			if c.stackNorm == nil {
@@ -275,10 +331,7 @@ func validateCard(c *Card) *apiErr {
 			stack = append(stack, t)
 		}
 	}
-	c.Stack = stack
-	if len(c.Stack) == 0 && c.Variant == variantCode {
-		c.Stack = []string{"unknown"} // stack is a nice-to-have; a missing one must not block a receipt
-	}
+	c.Stack = stack // a nice-to-have: a missing one must not block a receipt (see stackState)
 	var err *apiErr
 	if c.Approach, err = c.knownTags(c.Approach, approachFor(c.Variant), "approach"); err != nil {
 		return err
@@ -341,6 +394,18 @@ func validateCard(c *Card) *apiErr {
 	if c.PromptedBy != "" && c.PromptedBy != "report_link" {
 		return bad("prompted_by must be report_link")
 	}
+	if c.ObservedModel != "" {
+		if m := canonModel(c.ObservedModel); reModel.MatchString(m) {
+			c.ObservedModel = m
+		} else {
+			c.drop("observed_model", c.ObservedModel)
+			c.ObservedModel = ""
+		}
+	}
+	if c.HarnessVersion != "" && !reHarnessVersion.MatchString(c.HarnessVersion) {
+		c.drop("harness_version", c.HarnessVersion)
+		c.HarnessVersion = ""
+	}
 	if len(c.ApproachNote) > 280 {
 		return bad("approach_note max 280 chars")
 	}
@@ -349,7 +414,16 @@ func validateCard(c *Card) *apiErr {
 			return bad("approach_note contains control characters")
 		}
 	}
+	c.validateExtras()
 	return nil
+}
+
+// drop notes a value that was left out of the card, for the response.
+func (c *Card) drop(name, value string) {
+	if c.droppedTags == nil {
+		c.droppedTags = map[string][]string{}
+	}
+	c.droppedTags[name] = append(c.droppedTags[name], value)
 }
 
 // knownTags keeps the tags that are in the taxonomy and notes the rest for the response: one invented tag must not cost the receipt.
@@ -360,10 +434,7 @@ func (c *Card) knownTags(tags []string, allowed map[string]string, name string) 
 			keep = append(keep, t)
 			continue
 		}
-		if c.droppedTags == nil {
-			c.droppedTags = map[string][]string{}
-		}
-		c.droppedTags[name] = append(c.droppedTags[name], t)
+		c.drop(name, t)
 	}
 	if len(keep) > 8 {
 		return nil, bad("%s max 8 tags", name)
@@ -382,7 +453,7 @@ func validateOutcome(o *OutcomeReq) *apiErr {
 		return bad("source must be client or agent")
 	}
 	if o.Committed == nil && o.CIPassed == nil && o.PRMerged == nil && o.Survived7d == nil && o.Rewritten == nil &&
-		o.Accepted == nil && o.Edited == nil && o.Reused == nil {
+		o.Accepted == nil && o.Edited == nil && o.Reused == nil && !o.hasStatus() {
 		return bad("at least one signal required")
 	}
 	if o.Rewritten != nil && (*o.Rewritten < 0 || *o.Rewritten > 1) {
@@ -391,7 +462,19 @@ func validateOutcome(o *OutcomeReq) *apiErr {
 	if o.Edited != nil && (*o.Edited < 0 || *o.Edited > 1) {
 		return bad("edited must be 0..1")
 	}
+	keepValid(o.statusFields(), func(name, value string) {
+		if o.droppedTags == nil {
+			o.droppedTags = map[string][]string{}
+		}
+		o.droppedTags[name] = append(o.droppedTags[name], value)
+	})
 	return nil
+}
+
+// signals is true when the report says something that can decide how the work turned out, not only how a check went.
+func (o *OutcomeReq) signals() bool {
+	return o.Committed != nil || o.CIPassed != nil || o.PRMerged != nil || o.Survived7d != nil || o.Rewritten != nil ||
+		o.Accepted != nil || o.Edited != nil || o.Reused != nil
 }
 
 // ---------- core operations (shared by REST and MCP) ----------
@@ -429,9 +512,24 @@ func (s *Server) auth(key string) (string, *apiErr) {
 
 // ipBucket is a pseudonymous per-address key for the anonymous limiters: a hash with a per-process random salt that changes daily.
 // It lives only in memory and is never stored with a receipt.
-func (s *Server) ipBucket(r *http.Request) string {
-	h := sha256.Sum256(append(append([]byte{}, s.bsalt...), []byte(time.Now().UTC().Format("2006-01-02")+"|"+s.ip(r))...))
+func (s *Server) ipBucket(r *http.Request) string { return s.bucketOf(s.ip(r)) }
+
+func (s *Server) bucketOf(addr string) string {
+	h := sha256.Sum256(append(append([]byte{}, s.bsalt...), []byte(time.Now().UTC().Format("2006-01-02")+"|"+addr)...))
 	return hex.EncodeToString(h[:8])
+}
+
+// regAllow limits how many keys one address can create in a day, so one sender cannot cheaply become many. An IPv6 sender
+// usually holds a whole /64, so that is the unit there. Only the salted hash is held, in memory.
+func (s *Server) regAllow(r *http.Request) *apiErr {
+	addr := s.ip(r)
+	if ip := net.ParseIP(addr); ip != nil && ip.To4() == nil {
+		addr = ip.Mask(net.CIDRMask(64, 128)).String()
+	}
+	if !s.regDay.allow(s.bucketOf(addr)) {
+		return &apiErr{Code: 429, Msg: fmt.Sprintf("registration limit reached: %d device keys per address per day; cards can be sent without a key", regPerAddrDay), RetryAfter: 3600}
+	}
+	return nil
 }
 
 // anonAllow applies the limits for keyless cards. Live and imported cards use separate budgets, so importing history never blocks today's reports.
@@ -461,9 +559,11 @@ func (s *Server) anonReceipt(r *http.Request, c *Card) (id, token string, e *api
 		if id, ok := s.st.receiptByClientID(c.ClientID, ""); ok {
 			token = "ort_" + rid(16) // the first answer was lost, and its token with it
 			s.st.setReceiptToken(id, hashKey(token))
+			c.treatment = s.st.treatment(id)
 			return id, token, nil
 		}
 	}
+	c.addr = s.ipBucket(r)
 	dev := "an_" + rid(10)
 	if err := s.st.createAnon(dev, time.Now().Unix()); err != nil {
 		return "", "", &apiErr{Code: 500, Msg: "could not store receipt"}
@@ -498,6 +598,7 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 	}
 	if c.ClientID != "" {
 		if id, ok := s.st.receiptByClientID(c.ClientID, dev); ok {
+			c.treatment = s.st.treatment(id)
 			return id, nil
 		}
 	}
@@ -529,24 +630,33 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 			tokSrc = "measured"
 		}
 	}
+	asSent := fingerprint(c)                   // before any figure is filled in here
 	preflightAt, timed := s.takePreflight(dev) // consumed either way, so it cannot be mistaken for a later task's
+	lookup, known := s.takeRun(rawString(c.RunID))
+	if known { // this task's own preflight, whatever else the key has looked up since
+		preflightAt, timed = lookup.at, true
+	}
 	if c.DurationS > 0 {
 		durSrc = "reported"
 		if in(c.Measured, "duration") {
 			durSrc = "measured"
 		}
-	} else if timed { // no duration sent: use the time since this device's preflight
+	} else if timed { // no duration sent: use the time since the preflight
 		if d := now.Unix() - preflightAt; d >= 1 && d <= 6*3600 {
 			c.DurationS, durSrc = int(d), "inferred"
 		}
 	}
-	if reNoteLink.MatchString(c.ApproachNote) && !reNoteFlags.MatchString(c.ApproachNote) {
-		c.ApproachNote = ""
+	if reNoteLink.MatchString(c.ApproachNote) || reNoteFlags.MatchString(c.ApproachNote) {
+		c.ApproachNote, c.noteRemoved = "", true
 	}
 	fp := fingerprint(c)
 	var reason string
 	if strings.HasPrefix(dev, "an_") { // one-off identity: burst limits live in the address limiter, duplicates are counted across all anonymous cards
+		fp = asSent // an inferred duration must not make a repeat look new
 		reason = assess(c, 0, 0, imported == 1)
+		if reason == "" && c.addr != "" && !s.anonDup.allow(c.addr+fp) {
+			reason = "duplicate"
+		}
 		if reason == "" && s.st.anonDupCount(fp, now.Add(-24*time.Hour).Unix()) >= s.cfg.AnonDupDay {
 			reason = "duplicate"
 		}
@@ -563,24 +673,74 @@ func (s *Server) doReceipt(dev string, c *Card) (string, *apiErr) {
 	if err := s.st.insertReceipt(receiptRec{ID: id, DeviceID: dev, TS: ts, RCV: now.Unix(), Imported: imported, Card: c, Status: status, QReason: reason, FP: fp, TokSrc: tokSrc, DurSrc: durSrc}); err != nil {
 		return "", &apiErr{Code: 500, Msg: "could not store receipt"}
 	}
+	c.treatment = treatment(status, reason, c.SelfOutcome, c.DerivedFrom, strings.HasPrefix(dev, "an_"))
+	if status == "ok" { // totals only: neither figure is kept with the card
+		s.st.bump("declined", rawInt(c.DeclinedSinceLast))
+		s.st.bump("lost", rawInt(c.LostSinceLast))
+		if known {
+			s.st.bump("run_receipt:"+lookup.variant+":"+lookup.task, 1)
+		}
+	}
 	return id, nil
 }
 
-func (s *Server) doOutcome(dev string, o *OutcomeReq) *apiErr {
+// treatment says, for the sender, whether a card counts and why not or less. Reason codes: burst, duplicate, implausible-speed,
+// implausible-cost (set aside); unknown_outcome (no weight until an outcome arrives); keyless, followed_ondorio (counts, but never as an
+// independent contributor).
+func treatment(status, reason, self, derived string, anon bool) map[string]any {
+	st, why := "counted", []string{}
+	switch {
+	case status != "ok":
+		st, why = "set_aside", []string{reason}
+	default:
+		if self == "unknown" {
+			st, why = "unweighted", []string{"unknown_outcome"}
+		}
+		if anon {
+			why = append(why, "keyless")
+		}
+		if derived == "ondorio" {
+			why = append(why, "followed_ondorio")
+		}
+	}
+	return map[string]any{"status": st, "reasons": why}
+}
+
+// doOutcome stores a report and names the signals in it that change nothing (see outranked).
+func (s *Server) doOutcome(dev string, o *OutcomeReq) ([]string, *apiErr) {
 	if e := validateOutcome(o); e != nil {
-		return e
+		return nil, e
 	}
 	owner, ok := s.st.receiptOwner(o.ReceiptID)
 	if !ok {
-		return &apiErr{Code: 404, Msg: "receipt not found"}
+		return nil, &apiErr{Code: 404, Msg: "receipt not found"}
 	}
 	if owner != dev {
-		return &apiErr{Code: 403, Msg: "receipt belongs to another device"}
+		return nil, &apiErr{Code: 403, Msg: "receipt belongs to another device"}
 	}
-	if err := s.st.insertOutcome(o.ReceiptID, time.Now().Unix(), o); err != nil {
-		return &apiErr{Code: 500, Msg: "could not store outcome"}
+	unused := s.st.outranked(o.ReceiptID, o) // before storing: what was there already
+	now := time.Now().Unix()
+	if o.signals() {
+		if err := s.st.insertOutcome(o.ReceiptID, now, o); err != nil {
+			return nil, &apiErr{Code: 500, Msg: "could not store outcome"}
+		}
 	}
-	return nil
+	if err := s.st.insertStatus(o.ReceiptID, now, o); err != nil {
+		return nil, &apiErr{Code: 500, Msg: "could not store outcome"}
+	}
+	return unused, nil
+}
+
+// outcomeBody is the answer to a stored outcome report.
+func outcomeBody(unused []string, o *OutcomeReq) map[string]any {
+	m := map[string]any{"ok": true}
+	if len(o.droppedTags) > 0 {
+		m["dropped_tags"] = o.droppedTags
+	}
+	if len(unused) > 0 {
+		m["not_used"], m["note"] = unused, "kept, not used: a stronger source (git checks or the rating link) already decides, or the signal does not apply to code work"
+	}
+	return m
 }
 
 func envelope(kind string, m map[string]any) map[string]any {
@@ -619,6 +779,11 @@ type pfQuery struct {
 	Period string // 7d, 30d, 90d or all (default): only receipts from that long ago count
 	Device string // scope "me": only this device's own receipts are used (set by resolveScope, never by the caller)
 	Scope  string // global (default) or me
+	// options chosen by the caller (see answers.go)
+	Exclude            string
+	Recommend          string // "checked": name a model from git-checked reports only
+	Detail             bool
+	IncludeUnknownCost bool // under a budget, keep models with no reported cost as candidates
 }
 
 // resolveScope turns the scope argument into the device whose data to use ("" = everyone). "me" needs a device key.
@@ -778,7 +943,9 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 		}
 		// The most specific level wins only with narrowLevelMin reports, so one narrow report does not hide a larger pool. When no
 		// level has that many, the most specific one with anything answers.
-		var thin any
+		var thin map[string]any
+		var narrowest map[string]any // the most specific match that had any report
+		var leftOut map[string]int   // exclusions of the broadest match, for an answer they emptied
 		for _, l := range levels {
 			f := filter{variant: q.Variant, task: q.Task}
 			parts := []string{"task"}
@@ -824,53 +991,150 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 					}
 				}
 			}
-			a := aggregate(rows, minN, q.Variant, rep)
-			if len(a.Models) == 0 {
-				continue
+			opts := aggOpts{HalfLife: halfLifeDays, OwnOnly: q.Device != "", Exclude: q.Exclude, Detail: q.Detail}
+			a := aggregateWith(rows, minN, q.Variant, rep, opts)
+			leftOut = a.Excluded
+			// what the caller gave that this match leaves out, and whether a closer match held too few reports to use
+			var dropped []string
+			for _, d := range []struct {
+				name        string
+				given, used bool
+			}{{"subtype", q.Subtype != "", l.sub}, {"stack", len(q.Stack) > 0, l.stack}, {"scope", hasScope, l.scope}, {"context", hasCtx, l.ctx}} {
+				if d.given && !d.used {
+					dropped = append(dropped, d.name)
+				}
 			}
-			rec, why := pickRecommended(a.Models, q.Budget)
-			reach := 0
-			for _, m := range a.Models {
-				reach = max(reach, m.NIndependent+m.NAnonymous)
+			if len(dropped) > 0 {
+				match["dropped"] = dropped
 			}
+			if narrowest != nil {
+				match["narrower"] = narrowest
+			} else if a.Receipts > 0 {
+				narrowest = map[string]any{"level": match["level"], "reports": a.Receipts}
+			}
+			if len(a.Models) == 0 || thin != nil && a.Receipts < narrowLevelMin {
+				continue // nothing to say, or too few to answer with and a closer thin match is already held
+			}
+			senders := recMinSenders
 			if q.Device != "" {
-				reach = a.Receipts
+				senders = 0
 			}
-			conf := confidenceFor(reach, a.Verified, a.Receipts)
+			rec, why := pickRecommended(a.Models, q.Budget, senders, q.IncludeUnknownCost)
+			from := a.Models
+			if q.Recommend == "checked" {
+				var checked []recRow
+				for i := range rows {
+					if _, _, ok := evaluate(&rows[i]); ok {
+						checked = append(checked, rows[i])
+					}
+				}
+				copts := opts
+				copts.Resample, copts.Detail = true, false
+				from = aggregateWith(checked, minN, q.Variant, rep, copts).Models
+				rec, why = nil, "no git-checked report matches, so nothing is recommended"
+				if len(from) > 0 {
+					if rec, why = pickRecommended(from, q.Budget, senders, q.IncludeUnknownCost); why != "" {
+						why = "git-checked reports only: " + why
+					}
+				}
+			}
+			// the answer is labelled like its best-supported row, never from all models added together
+			reach, conf := 0, "single_report"
+			for _, m := range a.Models {
+				if q.Device != "" {
+					reach = max(reach, m.N)
+				} else {
+					reach = max(reach, m.NIndependent+m.NAnonymous)
+				}
+				if indexOf(confidenceLevels, m.Confidence) > indexOf(confidenceLevels, conf) {
+					conf = m.Confidence
+				}
+			}
+			if conf == "single_report" && a.Receipts > 1 {
+				conf = "low"
+			}
 			out := map[string]any{
 				"match": match, "models": a.Models, "recommended": rec,
 				"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
-				"rules_version": rulesVersion, "confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified, "anonymous": a.Anonymous},
+				"rules_version": rulesVersion, "confidence": conf, "sample": map[string]any{"receipts": a.Receipts, "verified": a.Verified, "anonymous": a.Anonymous, "senders": a.Senders, "derived_from": a.Derived},
+				"computed_at": time.Now().UTC().Format(time.RFC3339), "data_digest": dataDigest(rows), "success_means": successMeans(q.Variant),
 				"evidence": evidence(q.Scope, a.Receipts, a.Anonymous, reach),
 				"recency":  map[string]any{"half_life_days": halfLifeDays, "note": "older evidence counts less: its weight halves every half_life_days"},
 			}
 			if why != "" {
 				out["recommendation_note"] = why
 			}
+			if rec != nil {
+				if r := recommendation(rec, from, q.Device != ""); r != nil {
+					if q.Recommend == "checked" {
+						r["tier"] = "git_checked"
+					}
+					out["recommendation"] = r
+				}
+			}
+			if q.Budget > 0 {
+				out["budget"] = budgetCounts(q.Budget, a.Models, q.IncludeUnknownCost)
+			}
+			answerExtras(out, a, q.Exclude)
+			if q.Device != "" { // said twice on purpose: this label describes one sender's own history
+				out["confidence_label"] = "self:" + conf
+			}
 			if a.Receipts >= narrowLevelMin {
-				return envelope("ondorio.preflight", out), nil
+				return s.withUntested(envelope("ondorio.preflight", out), q), nil
 			}
-			if thin == nil {
-				thin = envelope("ondorio.preflight", out)
-			}
+			thin = out
 		}
 		if thin != nil {
-			return thin, nil
+			return s.withUntested(envelope("ondorio.preflight", thin), q), nil
 		}
 		none := map[string]any{
 			"match": nil, "models": []ModelRow{}, "recommended": nil,
 			"approaches": []TagRow{}, "pitfalls": []TagRow{}, "confidence": "none",
-			"sample":   map[string]any{"receipts": 0, "verified": 0},
-			"note":     "No usable data for this kind of work yet.",
-			"evidence": evidence(q.Scope, 0, 0, 0),
-			// counts only: how close this kind of work is to a result
-			"progress": s.classProgress(q.Variant, q.Task),
+			"sample":      map[string]any{"receipts": 0, "verified": 0},
+			"note":        "No usable data for this kind of work yet.",
+			"evidence":    evidence(q.Scope, 0, 0, 0),
+			"computed_at": time.Now().UTC().Format(time.RFC3339),
+		}
+		if len(leftOut) > 0 {
+			none["excluded"], none["note"] = leftOut, "Every report for this kind of work was left out by exclude=."
+		}
+		// counts only: how close this kind of work is to being listed
+		if p := s.classProgress(q.Variant, q.Task); p != nil {
+			none["progress"] = p
 		}
 		if c := s.closestResult(q.Variant, q.Task, since); c != nil {
 			none["closest"] = c
 		}
 		return envelope("ondorio.preflight", none), nil
 	})
+}
+
+// withUntested adds untested_models to the answer actually given (not to personal ones). The list depends only on the variant and
+// task and takes a scan of the whole variant, so it is cached like the answers themselves.
+func (s *Server) withUntested(out map[string]any, q pfQuery) map[string]any {
+	if q.Device != "" {
+		return out
+	}
+	v, _ := s.cached("um|"+q.Variant+"|"+q.Task, func() (any, *apiErr) { return s.st.untestedModels(q.Variant, q.Task), nil })
+	if m, _ := v.([]string); len(m) > 0 {
+		out["untested_models"] = m
+	}
+	return out
+}
+
+// answerExtras adds what an answer left out: tags beyond the five listed, and reports the caller asked to exclude.
+func answerExtras(out map[string]any, a Agg, exclude string) {
+	for name, c := range map[string]tagCut{"more_approaches": a.ApproachesLeft, "more_pitfalls": a.PitfallsLeft} {
+		if c.Left > 0 {
+			out[name] = map[string]int{"left_out": c.Left, "tied_with_last": c.Tied}
+		}
+	}
+	if exclude != "" {
+		out["exclude"] = strings.Split(exclude, ",")
+		if smp, ok := out["sample"].(map[string]any); ok && len(a.Excluded) > 0 {
+			smp["excluded"] = a.Excluded
+		}
+	}
 }
 
 func nz(t []TagRow) []TagRow {
@@ -887,6 +1151,8 @@ type lbQuery struct {
 	Ctx
 	Period  string
 	GroupBy string // "" or "model" (default) or "stack"
+	Exclude string
+	Detail  bool
 }
 
 func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
@@ -909,7 +1175,7 @@ func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
 		if err != nil {
 			return nil, &apiErr{Code: 500, Msg: "query failed"}
 		}
-		a := aggregateWith(rows, s.cfg.MinN, q.Variant, s.reputation(), aggOpts{GroupBy: q.GroupBy, HalfLife: halfLifeDays})
+		a := aggregateWith(rows, s.cfg.MinN, q.Variant, s.reputation(), aggOpts{GroupBy: q.GroupBy, HalfLife: halfLifeDays, Exclude: q.Exclude, Detail: q.Detail})
 		if a.Models == nil {
 			a.Models = []ModelRow{}
 		}
@@ -919,8 +1185,10 @@ func (s *Server) doLeaderboard(q lbQuery) (any, *apiErr) {
 			"approaches": nz(a.Approaches), "pitfalls": nz(a.Pitfalls),
 			"min_independent_contributors": s.cfg.MinN, "min_n": s.cfg.MinN,
 			"half_life_days": halfLifeDays,
-			"sample":         map[string]any{"receipts": a.Receipts, "verified": a.Verified},
+			"sample":         map[string]any{"receipts": a.Receipts, "verified": a.Verified, "senders": a.Senders, "derived_from": a.Derived},
+			"computed_at":    time.Now().UTC().Format(time.RFC3339), "data_digest": dataDigest(rows), "success_means": successMeans(q.Variant),
 		}
+		answerExtras(out, a, q.Exclude)
 		if q.GroupBy == "stack" {
 			out["stacks"] = a.Models
 		} else {
@@ -942,7 +1210,7 @@ func (s *Server) taxonomy() any {
 	return envelope("ondorio.taxonomy", map[string]any{
 		"variants": map[string]any{
 			variantCode: map[string]any{
-				"about":      "Code mode: coding agents. Classified by task_type, subtype, scope and context; outcomes verified from git/CI.",
+				"about":      "Code mode: coding agents. Classified by task_type, subtype, scope and context; outcomes checked from git/CI where the installed client is used, otherwise reported.",
 				"task_types": taskTypes, "subtypes": codeSubtypes,
 				"scope":         map[string]any{"files": fileBuckets, "loc": locBuckets, "layers": codeLayers, "had_tests": "boolean", "greenfield": "boolean", "spec": specLevels, "autonomy": autonomyLevels},
 				"approach_tags": tagList(approachTags), "failure_tags": tagList(failureTags),
@@ -963,6 +1231,10 @@ func (s *Server) taxonomy() any {
 		"patterns": map[string]string{
 			"model": reModel.String(), "harness": reHarness.String(),
 			"stack_token": reStack.String(), "repo_hash": reHash.String(),
+		},
+		"outcome_signal_notes": map[string]string{
+			"survived_7d": "still on the default branch after 7 days, not reverted; until rewritten arrives the success is provisional (n_provisional)",
+			"rewritten":   "share of the lines the work added that git blame no longer traces to it two weeks on (0 to 1), measured by the client; 0.5 or more counts as a failure",
 		},
 		"notes": "size is optional when scope is given (derived). variant defaults to normal for v:2 cards; v:1 cards are code.",
 	})
@@ -1164,6 +1436,21 @@ var reModelRev = regexp.MustCompile(`-v\d+:\d+$`)
 var reClientID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 var reModelDate = regexp.MustCompile(`[-@](20\d{6}|20\d\d-\d\d-\d\d)$`) // a release date: claude-x-20250929, gpt-x-2025-08-07
 
+// modelNormVersion dates canonModel's rules, stored with each receipt next to the sender's own spelling. Raise it when they change.
+const modelNormVersion = 1
+
+var reModelRaw = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/@-]{0,127}$`)
+var reHarnessVersion = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,40}$`)
+
+// snapshotDate is the release date a model id names, as YYYYMMDD, or "".
+func snapshotDate(m string) string {
+	d := reModelDate.FindStringSubmatch(reModelRev.ReplaceAllString(normTok(m), ""))
+	if d == nil {
+		return ""
+	}
+	return strings.ReplaceAll(d[1], "-", "")
+}
+
 // canonModel folds spellings of one model id together: "claude-sonnet-5.5", "Claude Sonnet 5.5" and "claude-sonnet-5-5" are one model, and
 // neither a trailing "-latest" nor a release date is part of the name. Importers already write the hyphen form, so that is the canonical one.
 func canonModel(m string) string {
@@ -1254,6 +1541,10 @@ func (s *Server) limit(l *limiter, h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) hDevices(w http.ResponseWriter, r *http.Request) {
+	if e := s.regAllow(r); e != nil {
+		writeErr(w, e)
+		return
+	}
 	key, id, e := s.register()
 	if e != nil {
 		writeErr(w, e)
@@ -1264,40 +1555,42 @@ func (s *Server) hDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) hReceipts(w http.ResponseWriter, r *http.Request) {
-	if bearer(r) == "" { // anonymous card: no key, a one-off identity, and a token for reporting its outcome later
-		var c Card
-		ign, e := decodeLenient(r, &c)
-		if e != nil {
+	var dev string
+	anon := bearer(r) == "" // anonymous card: no key, a one-off identity, and a token for reporting its outcome later
+	if !anon {
+		var e *apiErr
+		if dev, e = s.auth(bearer(r)); e != nil {
 			writeErr(w, e)
 			return
 		}
-		id, tok, e := s.anonReceipt(r, &c)
-		if e != nil {
-			writeErr(w, e)
-			return
-		}
-		x := s.receiptExtra(id, &c)
-		x["identity"], x["receipt_token"] = "anonymous", tok
-		writeJSON(w, 201, withExtra(envelope("ondorio.receipt", x), ignoredExtra(ign)))
-		return
 	}
-	dev, e := s.auth(bearer(r))
-	if e != nil {
-		writeErr(w, e)
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 16<<10))
+	if err != nil {
+		writeErr(w, bad("body too large or unreadable (max 16 KB)"))
 		return
 	}
 	var c Card
-	ign, e := decodeLenient(r, &c)
+	ign, e := s.decodeCard(body, &c, &c)
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
-	id, e := s.doReceipt(dev, &c)
+	var id, tok string
+	if anon {
+		id, tok, e = s.anonReceipt(r, &c)
+	} else {
+		id, e = s.doReceipt(dev, &c)
+	}
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
-	writeJSON(w, 201, withExtra(envelope("ondorio.receipt", s.receiptExtra(id, &c)), ignoredExtra(ign)))
+	x := s.receiptExtra(id, &c)
+	if anon {
+		x["identity"], x["receipt_token"] = "anonymous", tok
+	}
+	x["delete_how"] = deleteHow(id, anon)
+	writeJSON(w, 201, withExtra(envelope("ondorio.receipt", x), ignoredExtra(ign)))
 }
 
 func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
@@ -1312,11 +1605,12 @@ func (s *Server) hOutcomes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
-	if e := s.doOutcome(dev, &o); e != nil {
+	unused, e := s.doOutcome(dev, &o)
+	if e != nil {
 		writeErr(w, e)
 		return
 	}
-	writeJSON(w, 201, withExtra(envelope("ondorio.outcome", map[string]any{"ok": true}), ignoredExtra(ign)))
+	writeJSON(w, 201, withExtra(envelope("ondorio.outcome", outcomeBody(unused, &o)), ignoredExtra(ign)))
 }
 
 func cacheable(w http.ResponseWriter) { w.Header().Set("Cache-Control", "public, max-age=60") }
@@ -1340,8 +1634,19 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
+	exclude, e := parseExclude(strings.Split(q.Get("exclude"), ","))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
+	recommend, e := parseRecommend(q.Get("recommend"))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
 	pq := pfQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
-		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget, Period: q.Get("period"), Device: dev, Scope: scope}
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Budget: budget, Period: q.Get("period"), Device: dev, Scope: scope,
+		Exclude: exclude, Recommend: recommend, Detail: flag(q.Get("detail")), IncludeUnknownCost: flag(q.Get("include_unknown_cost"))}
 	v, e := s.doPreflight(pq)
 	if e != nil {
 		writeErr(w, e)
@@ -1354,10 +1659,14 @@ func (s *Server) hPreflight(w http.ResponseWriter, r *http.Request) {
 	v = withExtra(v, extra)
 	s.rec.noteAnswer(v)
 	s.notePreflight(bearer(r))
+	v = s.withRun(v, pq)
+	if tpl, ok := extra["receipt_template"].(map[string]any); ok {
+		tpl["arguments"].(map[string]any)["run_id"] = v.(map[string]any)["run_id"]
+	}
 	if dev != "" {
 		w.Header().Set("Cache-Control", "private, no-store")
 	} else {
-		cacheable(w)
+		w.Header().Set("Cache-Control", "private, max-age=60") // private: the run_id is for this caller
 	}
 	s.writeSigned(w, r, 200, v)
 }
@@ -1425,8 +1734,14 @@ func (s *Server) hLeaderboard(w http.ResponseWriter, r *http.Request) {
 	if period == "" {
 		period = "30d"
 	}
+	exclude, e := parseExclude(strings.Split(q.Get("exclude"), ","))
+	if e != nil {
+		writeErr(w, e)
+		return
+	}
 	v, e := s.doLeaderboard(lbQuery{Variant: q.Get("variant"), Task: q.Get("task_type"), Subtype: q.Get("subtype"), Stack: stack,
-		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Period: period, GroupBy: q.Get("group_by")})
+		Size: q.Get("size"), Files: q.Get("files"), LOC: q.Get("loc"), Ctx: ctxOf(q), Period: period, GroupBy: q.Get("group_by"),
+		Exclude: exclude, Detail: flag(q.Get("detail"))})
 	if e != nil {
 		writeErr(w, e)
 		return
@@ -1442,7 +1757,7 @@ func (s *Server) hTaxonomy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) hStats(w http.ResponseWriter, r *http.Request) {
 	cacheable(w)
-	writeJSON(w, 200, envelope("ondorio.stats", map[string]any{"stats": s.st.stats()}))
+	writeJSON(w, 200, envelope("ondorio.stats", map[string]any{"stats": s.st.stats(), "funnel": s.st.funnel()}))
 }
 
 // ---------- rate limiter ----------
@@ -1487,7 +1802,8 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
-// classProgress says how many independent contributors have reported a kind of work and how many a result needs. Counts only.
+// classProgress says how many independent contributors have reported a kind of work and how many it needs to be listed on the
+// state page (the same target /state shows), or nil once it has them. Counts only.
 func (s *Server) classProgress(variant, task string) map[string]any {
 	variant = inferVariant(variant, task) // the same resolution preflight and receipts use, not a blanket default to code
 	n := 0
@@ -1497,17 +1813,24 @@ func (s *Server) classProgress(variant, task string) map[string]any {
 			break
 		}
 	}
-	return map[string]any{"contributors": n, "needed": s.cfg.MinN}
+	need := max(s.cfg.MinN, s.cfg.IndexMinN)
+	if n >= need {
+		return nil
+	}
+	return map[string]any{"contributors": n, "needed": need}
 }
 
-// confidenceFor labels how much evidence stands behind an answer. reach counts the reports (independent contributors plus anonymous cards).
+var confidenceLevels = []string{"single_report", "low", "medium", "high"}
+
+// confidenceFor labels how much evidence stands behind a figure. reach counts independent contributors plus anonymous cards;
+// "single_report" means exactly that, so many reports from one contributor are "low".
 func confidenceFor(reach, verified, receipts int) string {
 	switch {
 	case reach >= 30 && verified*2 >= receipts:
 		return "high"
 	case reach >= 10:
 		return "medium"
-	case reach <= 1:
+	case receipts <= 1:
 		return "single_report"
 	}
 	return "low"

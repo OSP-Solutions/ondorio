@@ -18,7 +18,7 @@ func TestResultsPageLayout(t *testing.T) {
 		t.Fatalf("status %d", code)
 	}
 	for _, want := range []string{
-		`<ol class="rank">`, "model-a", `class="ib" role="img"`, `class="ib-pt"`, "How to read this", "independent contributors", "More detail",
+		`<ol class="rank">`, "model-a", `class="ib" role="img"`, `class="ib-pt"`, "How to read this", "independent contributors", "More detail", "client-checked: ", "Behind the contributor figure", "Distinct repositories: ",
 		"Ask this from your agent", `/v1/preflight?variant=code&amp;task_type=refactor&amp;subtype=extract-or-split`, "All refactor results", `href="/code/refactor"`,
 		`class="skip"`, `<footer>`,
 	} {

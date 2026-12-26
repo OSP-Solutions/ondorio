@@ -28,10 +28,10 @@ func TestRowSaysWhatItRestsOn(t *testing.T) {
 func TestEveryRunnerUpWithEnoughReportsMustBeBeaten(t *testing.T) {
 	top := ModelRow{Model: "a", N: 50, Success: .95, CILo: .85, CIHi: .99}
 	second := ModelRow{Model: "b", N: 50, CILo: .3, CIHi: .5}
-	if rec, _ := pickRecommended([]ModelRow{top, second, {Model: "c", N: 3, CILo: .2, CIHi: .95}}, 0); rec != nil {
+	if rec, _ := pickRecommended([]ModelRow{top, second, {Model: "c", N: 3, CILo: .2, CIHi: .95}}, 0, 0); rec != nil {
 		t.Fatalf("third model overlaps: %v", rec)
 	}
-	if rec, _ := pickRecommended([]ModelRow{top, second, {Model: "c", N: 1, CILo: .2, CIHi: 1}}, 0); rec != "a" {
+	if rec, _ := pickRecommended([]ModelRow{top, second, {Model: "c", N: 1, CILo: .2, CIHi: 1}}, 0, 0); rec != "a" {
 		t.Fatalf("one stray report must not block: %v", rec)
 	}
 }

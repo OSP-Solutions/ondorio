@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { survivalEvidence, outcomeFor } from "../import.js";
+import { survivalEvidence as measure, outcomeFor } from "../import.js";
+// the two results alone; how they were measured is covered in card.test.js
+const survivalEvidence = (...a) => { const { survival_method, lines_gone_7d, repo_commits_in_window, ...core } = measure(...a); return core; };
 
 const NOW = Date.now(), DAY = 86400000;
 function repo() {
@@ -79,4 +81,87 @@ test("work undone by hand, with no revert message, did not survive", () => {
   const sha = r.commit("a.txt", ["base", ...ten], 20);
   r.commit("a.txt", ["base"], 18);
   assert.equal(survivalEvidence(r.dir, [sha], { now: NOW }).survived_7d, false);
+});
+
+const commitAll = (r, daysAgo, msg = "later") => {
+  r.g("add", "-A"); const d = new Date(NOW - daysAgo * DAY).toISOString();
+  execFileSync("git", ["-C", r.dir, "commit", "-q", "-m", msg], { env: { ...process.env, GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d } });
+};
+
+test("work that was later renamed with git mv is followed, not counted as lost", () => {
+  const r = repo(); r.commit("base.txt", [1], 30);
+  const sha = r.commit("a.txt", ten, 20);
+  r.g("mv", "a.txt", "b.txt"); commitAll(r, 18);
+  fs.mkdirSync(path.join(r.dir, "né dir")); r.g("mv", "b.txt", "né dir/c d.txt"); commitAll(r, 17);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), { survived_7d: true, rewritten: 0 });
+  assert.deepEqual(survivalEvidence(path.join(r.dir, "né dir"), [sha], { now: NOW }), { survived_7d: true, rewritten: 0 }, "from a subdirectory");
+  r.g("rm", "-q", "né dir/c d.txt"); commitAll(r, 16); // renamed and then really removed
+  assert.equal(survivalEvidence(r.dir, [sha], { now: NOW }).survived_7d, false);
+});
+
+test("a rename inside the session's own commit is measured", () => {
+  const r = repo(); r.commit("old.txt", ten, 30);
+  r.g("mv", "old.txt", "new.txt");
+  const sha = r.commit("new.txt", [...ten, 11, 12], 20);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), { survived_7d: true, rewritten: 0 });
+});
+
+test("a file moved and rewritten beyond recognition is unknown, not lost", () => {
+  const r = repo(); r.commit("base.txt", [1], 30);
+  const sha = r.commit("a.txt", ten, 20);
+  fs.rmSync(path.join(r.dir, "a.txt")); r.commit("b.txt", ["x", "y", "z"], 18);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), {});
+});
+
+test("when blame cannot answer, nothing is claimed either way: a deletion-only change", () => {
+  const r = repo(); r.commit("a.txt", ten, 30);
+  const sha = r.commit("a.txt", [1, 2], 20);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), {});
+  r.commit("a.txt", ten, 18); // the deletion is undone by hand
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), {});
+});
+
+const revert = (r, sha, daysAgo) => {
+  const d = new Date(NOW - daysAgo * DAY).toISOString();
+  execFileSync("git", ["-C", r.dir, "revert", "--no-edit", sha], { env: { ...process.env, GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d }, stdio: "ignore" });
+  return r.g("rev-parse", "HEAD");
+};
+
+test("only the first week counts: a later revert does not change the seven-day answer", () => {
+  const r = repo(); r.commit("base.txt", [1], 30);
+  const sha = r.commit("a.txt", ten, 20);
+  revert(r, sha, 10); // ten days after the work
+  assert.equal(survivalEvidence(r.dir, [sha], { now: NOW }).survived_7d, true);
+});
+
+test("a revert that was itself reverted, or whose lines were put back, is not a loss", () => {
+  const a = repo(); a.commit("base.txt", [1], 30);
+  const sha = a.commit("a.txt", ten, 20);
+  revert(a, revert(a, sha, 19), 18);
+  assert.deepEqual(survivalEvidence(a.dir, [sha], { now: NOW }), { survived_7d: true, rewritten: 0 });
+  const b = repo(); b.commit("base.txt", [1], 30);
+  const first = b.commit("b.txt", ten, 20);
+  revert(b, first, 19); b.commit("b.txt", ten, 18, "put it back by hand");
+  assert.deepEqual(survivalEvidence(b.dir, [first], { now: NOW }), { survived_7d: true });
+});
+
+test("work reverted and only partly put back is unknown", () => {
+  const r = repo(); r.commit("base.txt", [1], 30);
+  const sha = r.commit("a.txt", ten, 20);
+  revert(r, sha, 19); r.commit("a.txt", [1, 2, 3, 4, 5], 18);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), {});
+});
+
+test("lines taken out by hand and put back are still there", () => {
+  const r = repo(); r.commit("a.txt", ["base"], 30);
+  const sha = r.commit("a.txt", ["base", ...ten], 20);
+  r.commit("a.txt", ["base"], 19); r.commit("a.txt", ["base", ...ten], 18);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), { survived_7d: true });
+});
+
+test("work intact at a week and replaced by day fourteen is measured as rewritten", () => {
+  const r = repo(); r.commit("a.txt", ["base"], 30);
+  const sha = r.commit("a.txt", ["base", ...ten], 20);
+  r.commit("a.txt", ["base"], 10);
+  assert.deepEqual(survivalEvidence(r.dir, [sha], { now: NOW }), { survived_7d: true, rewritten: 1 });
 });

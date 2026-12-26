@@ -9,7 +9,7 @@ import (
 // POST /v1/receipts/batch: bulk upload of imported history (receipts whose occurred_at is more than 6 hours old), with an
 // optional client outcome per item. One request replaces up to 50 receipt+outcome round trips, so a user with hundreds of past
 // sessions can publish them in seconds. The rules are unchanged: every card is validated like POST /v1/receipts, the imported caps
-// (dailyImported/day and burstImported/hour per device) apply, duplicates are still quarantined silently, and cards
+// (dailyImported/day and burstImported/hour per device) apply, duplicates are still quarantined (each stored result says how it was treated), and cards
 // that do not fit the budget are DEFERRED (not stored, not quarantined) so the client can retry them later.
 
 const batchMax = 50
@@ -77,14 +77,17 @@ func (s *Server) hBatch(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			stored++
-			res := map[string]any{"status": "stored", "receipt_id": id, "receipt_token": tok}
+			res := map[string]any{"status": "stored", "receipt_id": id, "receipt_token": tok, "treatment": it.Card.treatment}
 			if it.Outcome != nil {
 				it.Outcome.ReceiptID = id
 				if odev, oe := s.outcomeDev("", tok, id); oe == nil {
-					if oe := s.doOutcome(odev, it.Outcome); oe != nil {
+					if _, oe := s.doOutcome(odev, it.Outcome); oe != nil {
 						res["outcome"] = "rejected: " + oe.Msg
 					} else {
 						res["outcome"] = "ok"
+						if len(it.Outcome.droppedTags) > 0 {
+							res["outcome_dropped_tags"] = it.Outcome.droppedTags
+						}
 					}
 				}
 			}
@@ -107,13 +110,16 @@ func (s *Server) hBatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		stored++
-		res := map[string]any{"status": "stored", "receipt_id": id}
+		res := map[string]any{"status": "stored", "receipt_id": id, "treatment": it.Card.treatment}
 		if it.Outcome != nil {
 			it.Outcome.ReceiptID = id
-			if oe := s.doOutcome(dev, it.Outcome); oe != nil {
+			if _, oe := s.doOutcome(dev, it.Outcome); oe != nil {
 				res["outcome"] = "rejected: " + oe.Msg
 			} else {
 				res["outcome"] = "ok"
+				if len(it.Outcome.droppedTags) > 0 {
+					res["outcome_dropped_tags"] = it.Outcome.droppedTags
+				}
 			}
 		}
 		results = append(results, res)

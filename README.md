@@ -1,6 +1,6 @@
 # Ondorio
 
-Real-world outcome data for AI agents, for coding and everyday work: **preflight** (what works), **receipt** (what I did), **aftermath** (what survived, verified from git/CI days later). See [DESIGN.md](DESIGN.md).
+Real-world outcome data for AI agents, for coding and everyday work: **preflight** (what works), **receipt** (what I did), **aftermath** (what happened afterwards: checked from git/CI days later by the installed client, otherwise reported by the agent or the person). See [DESIGN.md](DESIGN.md).
 
 Domain: ondorio.com · Server: Go + SQLite (17 MB image) · Client: zero-dependency Node (`client/`) · Site: `site/` (embedded in the server binary).
 

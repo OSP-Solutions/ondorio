@@ -72,7 +72,7 @@ test("--exclude drops a project", () => {
 test("everyday cards hold only enums and numbers", () => {
   const s = { variant: "normal", task: "marketing", model: "m", tok: { in: 1, out: 500, cached: 0 }, active: 90, start: Date.now() - 864e5 * 3, git: { isRepo: false } };
   const c = buildCard(s, "salt");
-  assert.deepEqual(Object.keys(c).sort(), ["duration_s", "harness", "measured", "model", "occurred_at", "self_outcome", "task_type", "tokens", "v", "variant"]);
+  assert.deepEqual(Object.keys(c).sort(), ["client_version", "duration_s", "harness", "measured", "model", "occurred_at", "self_outcome", "task_type", "tokens", "v", "variant"]);
   assert.equal(c.self_outcome, "unknown");
 });
 
@@ -195,7 +195,7 @@ test("codex rollouts are imported as codex cards without prompt or path text", a
   const r = await scan({ home, source: "codex" });
   const card = buildCard(r.sessions[0], "salt");
   assert.equal(card.harness, "codex");
-  assert.deepEqual(card.tokens, { in: 600, out: 500, cached: 400 });
+  assert.deepEqual(card.tokens, { in: 600, out: 500, cached: 400, cache_write: 0, scope: "session" });
   assert.ok(!/SECRETPLAN|Initech/.test(JSON.stringify(card)));
 });
 
@@ -250,7 +250,7 @@ test("survival evidence rides along with new cards, and sessions sent by an olde
   try {
     const r1 = await runCli(args, env);
     assert.equal(r1.code, 0, r1.err);
-    assert.deepEqual(seen.outcomes[0], { source: "client", committed: true, survived_7d: true }); // fixture commit is 10 days old
+    assert.deepEqual(seen.outcomes[0], { source: "client", committed: true, survived_7d: true, survival_method: "blame", lines_gone_7d: 0, repo_commits_in_window: 0 }); // fixture commit is 10 days old
     assert.deepEqual(JSON.parse(r1.out.trim().split("\n").pop()), { contributed: 3, failed: 0 });
     // an older client recorded only `committed`: forget the evidence marker and run again
     const sp = path.join(cfg, "ondorio", "import-state.json");
@@ -270,5 +270,34 @@ test("survival evidence rides along with new cards, and sessions sent by an olde
     assert.doesNotMatch(r3.err, /outcome updates/);
     assert.ok(!JSON.stringify(seen).match(/TOPSECRET|secret-project/), "no names or commit ids leave the machine");
     assert.ok(!/"[0-9a-f]{40}"/.test(JSON.stringify(seen)), "no commit ids are sent");
+  } finally { srv.close(); }
+});
+
+test("imported cards carry the model and tool version the log records, and a server that refuses them still gets the cards", async () => {
+  const home = fixture();
+  const dir = path.join(home, ".claude", "projects");
+  for (const d of fs.readdirSync(dir)) for (const f of fs.readdirSync(path.join(dir, d)).filter((x) => x.endsWith(".jsonl"))) {
+    const file = path.join(dir, d, f);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("\n").map((l) => (l ? JSON.stringify({ ...JSON.parse(l), version: "2.0.1" }) : l)).join("\n"));
+  }
+  const sent = [];
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const items = JSON.parse(b || "{}").items || [];
+      sent.push(items);
+      const old = items.some((i) => "harness_version" in i.card);
+      res.writeHead(old ? 400 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(old ? { error: 'invalid JSON: unknown field "harness_version"' } : { results: items.map((_, i) => ({ status: "stored", receipt_id: "rc_" + i, receipt_token: "ort_t" })) }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    const r = await runCli(["import", "--contribute", "--yes", "--include-other"], { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ONDORIO_API: "http://127.0.0.1:" + srv.address().port });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /"harness_version": "2\.0\.1"/, "shown in the example card");
+    assert.match(r.err, /"observed_model": /);
+    assert.equal(sent.length, 2);
+    assert.ok(sent[1].every((i) => !("harness_version" in i.card) && !("observed_model" in i.card)));
+    assert.match(r.out, /"failed":0/);
   } finally { srv.close(); }
 });

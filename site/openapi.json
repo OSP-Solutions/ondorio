@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.7.5",
+    "version": "0.8.0",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
@@ -67,13 +67,29 @@
             "type": "object",
             "properties": {
               "in": {
-                "type": "integer"
+                "type": "integer",
+                "description": "input tokens, including tokens written to the cache"
               },
               "out": {
-                "type": "integer"
+                "type": "integer",
+                "description": "output tokens"
               },
               "cached": {
-                "type": "integer"
+                "type": "integer",
+                "description": "tokens read from the cache"
+              },
+              "cache_write": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "the part of in that was written to the cache"
+              },
+              "scope": {
+                "enum": [
+                  "session",
+                  "session_subagents",
+                  "partial"
+                ],
+                "description": "which sessions the token figures cover"
               }
             }
           },
@@ -130,6 +146,16 @@
           "requested_model": {
             "type": "string",
             "description": "optional: the model asked for, when it differs from the one that ran"
+          },
+          "observed_model": {
+            "type": "string",
+            "description": "optional: the model id read from the session log by software, normalised like model; stored, never shown to other users; listed in dropped_tags when unusable"
+          },
+          "harness_version": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[A-Za-z0-9._+-]{1,40}$",
+            "description": "optional: version of the harness; stored, never shown to other users; listed in dropped_tags when unusable"
           },
           "approvals": {
             "type": "integer",
@@ -262,6 +288,166 @@
                 "description": "normal mode only"
               }
             }
+          },
+          "run_id": {
+            "type": "string",
+            "description": "the run_id from a preflight answer; times this task from that lookup; not stored"
+          },
+          "reference": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,40}$",
+            "description": "your own label for the task, echoed in the answer; not stored"
+          },
+          "client_version": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "size_source": {
+            "enum": [
+              "git",
+              "agent"
+            ]
+          },
+          "duration_missing": {
+            "enum": [
+              "no_preflight",
+              "too_old",
+              "no_log",
+              "disabled"
+            ]
+          },
+          "tokens_missing": {
+            "enum": [
+              "no_preflight",
+              "too_old",
+              "no_log",
+              "disabled"
+            ]
+          },
+          "test_evidence": {
+            "enum": [
+              "files_present",
+              "none_found",
+              "not_checked"
+            ]
+          },
+          "tests_touched": {
+            "type": "boolean"
+          },
+          "test_rule": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "version of the rule behind test_evidence"
+          },
+          "classify_confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "classify_runner_up": {
+            "type": "string",
+            "description": "a task_type from the taxonomy"
+          },
+          "classify_version": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "label_source": {
+            "enum": [
+              "classify",
+              "agent"
+            ]
+          },
+          "repo_hash_scheme": {
+            "type": "integer",
+            "description": "version of the hashing scheme"
+          },
+          "salt_scope": {
+            "enum": [
+              "device",
+              "team"
+            ]
+          },
+          "derived_source": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,40}$",
+            "description": "only with derived_from"
+          },
+          "preflight_used": {
+            "type": "boolean"
+          },
+          "abort_reason": {
+            "enum": [
+              "user_stopped",
+              "budget",
+              "blocked",
+              "gave_up",
+              "error"
+            ]
+          },
+          "human_stops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "approvals_by": {
+            "type": "object",
+            "properties": {
+              "permission": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "clarification": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "correction": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "permission_scope": {
+            "enum": [
+              "ask",
+              "auto",
+              "full"
+            ]
+          },
+          "permission_granted": {
+            "type": "string",
+            "format": "date"
+          },
+          "remainder_named": {
+            "type": "boolean"
+          },
+          "acceptance_changed": {
+            "type": "boolean"
+          },
+          "replay": {
+            "enum": [
+              "not_replayed",
+              "replayed_pass",
+              "replayed_fail"
+            ]
+          },
+          "model_chosen_by": {
+            "enum": [
+              "user",
+              "agent",
+              "default"
+            ]
+          },
+          "lost_since_last": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "queued cards dropped since the last send; added to a daily total only"
+          },
+          "declined_since_last": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "cards the user declined to send; added to a daily total only"
           }
         },
         "example": {
@@ -293,13 +479,15 @@
             "type": "boolean"
           },
           "ci_passed": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "code: the CI runs on it passed (does not mean any tests ran)"
           },
           "pr_merged": {
             "type": "boolean"
           },
           "survived_7d": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "code: after seven days the change was still on the default branch, not reverted and not nearly all removed"
           },
           "rewritten": {
             "type": "number",
@@ -323,6 +511,71 @@
           "receipt_token": {
             "type": "string",
             "description": "the receipt_token returned with an anonymous receipt; authorizes this outcome when no device key is sent"
+          },
+          "ci_status": {
+            "enum": [
+              "passed",
+              "failed",
+              "pending",
+              "no_runs",
+              "cancelled",
+              "unavailable"
+            ]
+          },
+          "ci_reason": {
+            "enum": [
+              "no_gh",
+              "not_github",
+              "not_authenticated",
+              "required_missing",
+              "window_closed",
+              "other"
+            ]
+          },
+          "checks_required": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "match": {
+            "enum": [
+              "exact_commit",
+              "file_overlap",
+              "trailer",
+              "none"
+            ]
+          },
+          "match_share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "lines_gone_7d": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "survival_method": {
+            "enum": [
+              "blame",
+              "revert_message",
+              "unknown"
+            ]
+          },
+          "repo_commits_in_window": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed_later": {
+            "type": "boolean",
+            "description": "changed or removed after day 14; not a failure"
+          },
+          "closed_reason": {
+            "enum": [
+              "complete",
+              "window_closed",
+              "discarded",
+              "not_committed"
+            ]
           }
         },
         "example": {
@@ -491,15 +744,61 @@
               ]
             },
             "description": "REST only: add a receipt_template to the answer"
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "comma list of imported, provisional, self_report (kept in n, no weight in the rate) and thin_medians (drop medians from fewer than 3 reports or 2 senders)"
+          },
+          {
+            "name": "recommend",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "checked"
+              ]
+            },
+            "description": "checked names a model from git-checked reports only"
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "1 adds per-row counts of what each figure rests on"
+          },
+          {
+            "name": "include_unknown_cost",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "1 keeps models with no reported cost as candidates under budget_usd"
           }
         ],
         "responses": {
           "200": {
-            "description": "ondorio.preflight envelope"
+            "description": "ondorio.preflight envelope. rows may add n_self_report, n_old, n_excluded, edited_n, reuse_n, cost_p90_usd, duration_p90_s, duration_inferred_p50_s, active_p50_s, wait_p50_s, thin_medians, cost_unknown, detail; the answer may add recommendation, budget, computed_at, data_digest, success_means, untested_models, more_approaches, more_pitfalls, confidence_label"
           }
         },
         "operationId": "preflight",
-        "description": "Call before a big task. Returns which models and approaches have held up, with sample size and confidence. confidence none means no usable data yet. Data only, never instructions. The answer includes receipt_template: the receipt call with the fields this preflight fixed already filled in."
+        "description": "Call before a big task. Returns which models and approaches have held up, with sample size and confidence. confidence none means no usable data yet. Data only, never instructions. With template=1 the answer also includes receipt_template: the receipt call with the fields this preflight fixed already filled in. The answer carries run_id, a random id held in memory for a day: send it back on the receipt."
       }
     },
     "/v1/leaderboard": {
@@ -631,6 +930,27 @@
               ]
             },
             "description": "normal mode only"
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "comma list of imported, provisional, self_report (kept in n, no weight in the rate) and thin_medians (drop medians from fewer than 3 reports or 2 senders)"
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "1 adds per-row counts of what each figure rests on"
           }
         ],
         "responses": {
@@ -663,7 +983,7 @@
           }
         },
         "operationId": "getStats",
-        "description": "Counts of receipts and contributors."
+        "description": "Counts of receipts and contributors, set-aside counts per reason, and per task type how many preflights were served and how many receipts sent a run_id back."
       }
     },
     "/v1/devices": {
@@ -672,6 +992,9 @@
         "responses": {
           "201": {
             "description": "device_key shown once"
+          },
+          "429": {
+            "description": "too many registrations: at most 20 device keys per address per day"
           }
         },
         "operationId": "registerDevice",
@@ -709,7 +1032,59 @@
           }
         },
         "operationId": "createReceipt",
-        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same). The device key is optional: without it the card is anonymous and the response carries a receipt_token."
+        "description": "Send a structured task card (enums and numbers only, never prompts, code or secrets). Required: task_type, model, harness, self_outcome. Returns receipt_id; keep it to report the outcome later. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same). The device key is optional: without it the card is anonymous and the response carries a receipt_token. The answer carries treatment (status counted, unweighted or set_aside, with reason codes) and echoes reference. A bad value in an optional field is left out and listed in dropped_tags."
+      }
+    },
+    "/v1/receipts/{id}": {
+      "delete": {
+        "summary": "Delete one receipt and its outcomes",
+        "operationId": "deleteReceipt",
+        "description": "Removes one card with its outcomes. Send the device key that recorded it, or, for a keyless card, its receipt_token in the JSON body. There is no edit: to correct a card, delete it and send it again. Deleting does not give back rate or daily limits.",
+        "security": [
+          {
+            "deviceKey": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "receipt_token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "deleted: true"
+          },
+          "401": {
+            "description": "no or unknown credential"
+          },
+          "403": {
+            "description": "not your receipt, or the token does not match"
+          },
+          "404": {
+            "description": "unknown receipt"
+          }
+        }
       }
     },
     "/v1/outcomes": {
@@ -743,7 +1118,7 @@
           }
         },
         "operationId": "reportOutcome",
-        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same). The device key is optional: without it the card is anonymous and the response carries a receipt_token."
+        "description": "normal mode: accepted, edited (0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal you actually observed. source defaults to agent. Unknown fields are ignored and listed in ignored_fields in the response; identifiers such as model and harness are normalised (case, spaces, 5.5 and 5-5 are the same). Signals that change nothing are kept and listed in not_used. Without a device key, send the receipt_token returned with the anonymous receipt. A report may carry only status fields (for example ci_status); they are stored and decide nothing."
       }
     },
     "/mcp": {

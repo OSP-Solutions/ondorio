@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -66,5 +67,34 @@ func TestContributionsPage(t *testing.T) {
 	}
 	if waiting != 1 {
 		t.Fatalf("exactly the unknown live receipt needs an outcome: %v", m["recent"])
+	}
+}
+
+// /v1/me says "counts" only for receipts that add weight: the per-contributor cap and a followed-Ondorio card with no outcome do not.
+func TestMeSaysWhichReceiptsAddNothing(t *testing.T) {
+	ts, s := testServer(t, 1)
+	defer ts.Close()
+	key := register(t, ts.URL)
+	if _, err := s.st.db.Exec(`UPDATE device SET created = created - 3000000`); err != nil { // full weight, so the cap is reached quickly
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ { // self-reports weigh 0.2, so about 15 fill the limit of 3.0
+		call(t, "POST", ts.URL+"/v1/receipts", key, fmt.Sprintf(`{"task_type":"bugfix","model":"model-a","harness":"h-one","self_outcome":"success","duration_s":%d}`, 100+i))
+	}
+	call(t, "POST", ts.URL+"/v1/receipts", key, `{"task_type":"feature","model":"model-a","harness":"h-one","self_outcome":"unknown","derived_from":"ondorio"}`)
+	_, m := call(t, "GET", ts.URL+"/v1/me?limit=100", key, "")
+	sum := m["summary"].(map[string]any)
+	over, counting := sum["over_cap"].(float64), sum["counting"].(float64)
+	if over < 4 || over > 5 || counting+over != 20 || sum["waiting"].(float64) != 1 {
+		t.Fatalf("summary: %v", sum)
+	}
+	for _, r := range m["recent"].([]any) {
+		x := r.(map[string]any)
+		if x["task_type"] == "feature" && (x["counts"] != false || x["needs_outcome"] != true) {
+			t.Fatalf("followed-Ondorio card with no outcome: %v", x)
+		}
+		if x["over_cap"] == true && x["counts"] != false {
+			t.Fatalf("over the limit must not count: %v", x)
+		}
 	}
 }

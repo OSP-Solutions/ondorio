@@ -9,7 +9,7 @@
 
 | Requirement | Design answer |
 |---|---|
-| Easiest possible install | `npx ondorio init` — one command, idempotent, reversible (`npx ondorio uninstall`). Zero config, zero account needed to start (anonymous device key generated locally). |
+| Easiest possible install | `npx ondorio init` — one command, idempotent, reversible (`npx ondorio uninstall`). Zero config, zero account and no key needed to start (cards are anonymous by default; a device key is optional). |
 | Results measured and queried well | Outcome-first data model (receipt → outcome events). Queries hit pre-aggregated "cells" with confidence intervals, not raw rows. Same data via MCP, REST, CLI, and public pages. |
 | Lightweight stack, Docker-friendly | Client: one zero-dependency Node package. Server: one static Go binary + SQLite (WAL) + Litestream. One container, ~20 MB image, `docker run` and done. |
 | Promo page | Static, no-JS-required page in `site/` (built; see below). Served by the same binary or any static host. |
@@ -59,16 +59,16 @@ Distilled **locally**; raw prompts and code never leave. Enumerated fields where
   "duration_s": 840,
   "cost_usd_est": 1.92,                 // computed client-side from a signed price table
   "approach": ["plan-first","tests-first"], // enum tags from taxonomy (≤ 8)
-  "approach_note": "≤ 280 chars, secret-scrubbed, optional",
+  "approach_note": "≤ 280 chars, optional, not scanned for secrets",
   "self_outcome": "success",            // success|partial|fail
   "repo_hash": "hmac(device_salt, remote_url)", // never the URL; used only for dedup/independence
   "pending_signals": ["git","ci"]
 }
 ```
 
-- Secret scrubbing: gitleaks-style regex + entropy filter, run client-side. Anything that trips → field dropped, not redacted-and-sent.
-- `repo_hash` is HMAC'd with a per-device salt: lets the server count *independent* contributors without learning who they are.
-- **Tiers:** `off` (read-only, no sharing) → `cards` (default) → `cards+scrubbed-notes` (opt-in, shows a diff before upload). No raw prompt tier in v1.
+- No secret scrubbing is built: neither the client nor the server scans the note for secrets or personal data. A note with a web link or instruction-like text is not stored; the rest of the card is kept.
+- `repo_hash` is HMAC'd with a random per-device salt, or with `ONDORIO_REPO_SALT` (a team secret never sent to the server; older clients used with `ONDORIO_KEY` derived the salt from the key): lets the server count *independent* contributors without learning who they are.
+- **Tiers:** `off` (the client sends no receipts and runs no settle) or `cards` (default). There is no separate notes tier and no raw prompt tier in v1.
 
 ---
 
@@ -81,7 +81,7 @@ Distilled **locally**; raw prompts and code never leave. Enumerated fields where
 │     ▼                                    │                             │
 │  ondorio (npm, 0 deps) ◄───────────────┘                             │
 │   • distills task card      • reads git/CI → outcomes                  │
-│   • scrubs secrets          • .git/ondorio/pending                   │
+│   • no prompt/code fields   • .git/ondorio/pending                   │
 └───────────────┬────────────────────────────────────────────────────────┘
                 │ HTTPS, JSON, gzip, batched, offline queue
                 ▼
@@ -130,7 +130,7 @@ cell(task_type, stack_key, size, model, harness,
      PRIMARY KEY(task_type, stack_key, size, model, harness));
 ```
 
-Queries are **cell lookups with hierarchical back-off**: exact stack → stack family → task type only. Response always includes `n`, `n_independent` and a Wilson interval so agents (and humans) see how much to trust it. Cells with `n_independent < 5` are not returned (k-anonymity and anti-poisoning).
+Queries are **cell lookups with hierarchical back-off**: exact stack → stack family → task type only. Response always includes `n`, `n_independent` and a Wilson interval so agents (and humans) see how much to trust it. Cells are returned from one report (`ONDORIO_MIN_N`, default 1), with the counts they rest on.
 
 ---
 
@@ -165,7 +165,7 @@ Output rules (injection defense, see §8): enums and numbers; `pitfalls` and `ap
 5. Generate device key; no signup.
 6. Add `.ondorio/` to `.gitignore` (except an opt-in committed `team.json` for team namespaces).
 
-Docker / CI: `docker run ghcr.io/ondorio/ondorio settle` for CI bots; env var `ONDORIO_TOKEN` for read-only paid access; `ONDORIO_MODE=off|cards|notes`.
+Docker / CI: `docker run ghcr.io/ondorio/ondorio settle` for CI bots; env var `ONDORIO_TOKEN` for read-only paid access; `ONDORIO_MODE=off|cards`.
 
 Self-host server: `docker run -p 8080:8080 -v data:/data -e LITESTREAM_REPLICA_URL=s3://… ghcr.io/ondorio/ondorio`.
 
@@ -191,10 +191,10 @@ Threat: poisoned contributions steering many agents (prompt injection via shared
 | Structured output only | Enums, numbers, taxonomy tags. Free text (`approach_note`) is **never** returned to agents in v1; only shown to humans, escaped, behind moderation. |
 | Never return commands | Hard-coded: no code blocks, URLs, or imperatives in any tool response; a response linter in CI fails the build if the schema allows free text. |
 | Ingest sanitization | Strict JSON-schema validation, length caps, Unicode normalization, reject control/format chars, quarantine on anomalies. |
-| Reputation + convergence | A tag/approach is surfaced only if ≥ N **independent** repos (distinct `repo_hash`, distinct devices, distinct IP/ASN diversity) reach it. New devices have low weight. |
-| Verified > self-reported | Outcome weight: verified 1.0, self 0.1. Credits follow weights. |
+| Reputation + convergence | A tag/approach is surfaced from `ONDORIO_MIN_N` contributors (default 1), counted as the smaller of distinct `repo_hash` and distinct devices (each keyless card counts as one), and learned only from reports weighing at least 0.5. There is no IP/ASN diversity check. New devices have low weight. |
+| Verified > self-reported | Outcome weight: client-verified 1.0, agent or rating link 0.5, self-report 0.2. |
 | Rate limits & PoW | Per-device and per-IP limits; light proof-of-work on anonymous receipt creation if abused. |
-| Privacy | Task cards only; HMAC'd repo id; no file paths, no repo URLs; delete-my-data by device key (`POST /v1/devices/revoke` with `delete_data` and `confirm`; keys rotate with `POST /v1/devices/rotate`); opt-in tiers. |
+| Privacy | Task cards only; HMAC'd repo id; no file paths, no repo URLs; delete one card (`DELETE /v1/receipts/{id}`, by device key or receipt token); delete-my-data by device key (`POST /v1/devices/revoke` with `delete_data` and `confirm`; keys rotate with `POST /v1/devices/rotate`); off switch. |
 | Signed responses | Preflight responses signed (Ed25519) so the client can verify they came from us, not a MITM. |
 | Marketing angle | Publish the threat model; "data, never instructions" is a feature. |
 
@@ -250,7 +250,7 @@ Everything works as plain HTTP or a **remote MCP server** (`POST https://ondorio
 - Aggregation is computed on demand from receipts + latest outcome signals and cached for 60 s, instead of a materialized `cell` table. Fine to roughly 1M receipts; the `cell` rollup remains the scale path.
 - Back-off levels: task+stack+size, then task+stack, then task.
 - Trust weights: client-verified 1.0, agent-reported 0.5, self-report 0.2. Approach/pitfall tags are learned only from rows weighing at least 0.5 and shown only with >= `ONDORIO_MIN_N` independent repos/devices.
-- Contributor free text (`approach_note`) is stored and never returned. Phase 2 (built 2026-12-19): quarantine (burst, duplicate, implausible speed/cost, injection-like notes), reputation weighting (age ramp, quarantined-share penalty), per-contributor cap, Ed25519 signed responses with a client that pins the key. PoW is still not built. Public write-up: /trust.
+- Contributor free text (`approach_note`) is stored and never returned. Phase 2 (built 2026-12-19): quarantine (burst, duplicate, implausible speed/cost; bursts and duplicates do not lower reputation; flagged notes are blanked, not quarantined), reputation weighting (age ramp, quarantined-share penalty), per-contributor cap (per repository and per device; the quarantined-share penalty covers the last 30 days), Ed25519 signed responses with a client that pins the key. PoW is still not built. Public write-up: /trust.
 
 ## 16. Open questions
 
@@ -276,8 +276,8 @@ Everything works as plain HTTP or a **remote MCP server** (`POST https://ondorio
 ## 18. v0.7: anonymous by default, answers from n=1, self-host, scope me (2026-12-22)
 
 - **Identity:** cards are anonymous by default (one-off identity per card, `receipt_token` for a later outcome). A persistent device key is optional and user-created. See docs/identity.md.
-- **Thresholds:** `ONDORIO_MIN_N` defaults to 1. Every answer states `n`, `n_anonymous`, `n_independent`, a confidence label (`single_report` / `low` / `medium` / `high`) and an `evidence` object. Result pages are indexed from `ONDORIO_INDEX_MIN_N` (3) reports. This supersedes the 3-independent-contributor rule in sections 5, 8 and 15.
-- **Weight:** anonymous cards use a fixed 0.3 multiplier, never count as independent, and carry no shared contributor cap; limits are per hashed address bucket (live 120/h, imports 1000/day, separate), plus a global duplicate allowance.
+- **Thresholds:** `ONDORIO_MIN_N` defaults to 1. Every answer states `n`, `n_anonymous`, `n_independent`, a confidence label (`single_report`, meaning exactly one report / `low` / `medium` / `high`) and an `evidence` object. Result pages are indexable from `ONDORIO_INDEX_MIN_N` (3) reports, and listed on /state and the sitemap from that many independent contributors. This supersedes the 3-independent-contributor rule in sections 5, 8 and 15.
+- **Weight:** anonymous cards use a fixed 0.3 multiplier, never count as independent, and carry no shared contributor cap; limits are per hashed address bucket (live 120/h, imports 1000/day, separate), plus a global duplicate allowance, of which one address bucket can fill at most 5 per day. A sender can delete a card with its `receipt_token` (or device key): `DELETE /v1/receipts/{id}`.
 - **Scope:** `scope=me` answers only from the caller's own receipts (needs a device key).
 - **Self-host:** `docker compose up --build -d` from a clone; the client's `api` setting selects the server. No telemetry, no upstream sync, no published image.
 - **Plugin:** unchanged consent model; see docs/policy-checklist.md.

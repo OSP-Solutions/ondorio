@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -67,7 +69,7 @@ func TestScoringChoices(t *testing.T) {
 
 func TestUnknownCostIsNotWithinABudget(t *testing.T) {
 	cost := 0.5
-	rec, _ := pickRecommended([]ModelRow{{Model: "unpriced", Success: 1, CILo: 0.9, CIHi: 1}, {Model: "priced", N: 3, Success: 1, CILo: 0.5, CIHi: 1, CostP50: &cost}}, 1)
+	rec, _ := pickRecommended([]ModelRow{{Model: "unpriced", Success: 1, CILo: 0.9, CIHi: 1}, {Model: "priced", N: 3, Success: 1, CILo: 0.5, CIHi: 1, CostP50: &cost}}, 1, 0)
 	if rec != "priced" {
 		t.Errorf("recommended %v, want priced", rec)
 	}
@@ -114,5 +116,92 @@ func TestOneNarrowReportDoesNotHideABroaderPool(t *testing.T) {
 	post("rust", 2)
 	if got := level(); got != "task+stack" {
 		t.Errorf("three rust reports: level %v, want task+stack", got)
+	}
+}
+
+func TestReportedCommitCounts(t *testing.T) {
+	yes, no := true, false
+	for name, c := range map[string]struct {
+		r        recRow
+		score, w float64
+	}{
+		"agent yes":                  {recRow{self: "unknown", committed: &yes}, 1, wAgent},
+		"agent no weighs the same":   {recRow{self: "unknown", committed: &no}, 0, wAgent},
+		"commit alone not verified":  {recRow{self: "success", committed: &yes, client: true}, 1, wAgent},
+		"self fail stands":           {recRow{self: "fail", committed: &yes}, 0, wSelf},
+		"unmerged is not a success":  {recRow{self: "unknown", committed: &yes, pr: &no}, 0, 0},
+		"imported commit is not one": {recRow{self: "unknown", committed: &yes, client: true, imported: true}, 0, 0},
+	} {
+		if score, w, ver := evaluate(&c.r); score != c.score || w != c.w || ver {
+			t.Errorf("%s: score %v weight %v verified %v", name, score, w, ver)
+		}
+	}
+}
+
+func TestTryFormLightEditsAreNotAFailure(t *testing.T) {
+	js, err := os.ReadFile("site/try.js")
+	if err != nil || !strings.Contains(string(js), `used === "edited") sig.edited = 0.25`) {
+		t.Fatalf("try.js must send light edits below the failure line: %v", err)
+	}
+	yes, light := true, 0.25
+	if score, _, _ := evaluate(&recRow{accepted: &yes, edited: &light}); score != 1 {
+		t.Errorf("light edits scored %v", score)
+	}
+}
+
+func TestCodeReportsIgnoreNormalModeSignals(t *testing.T) {
+	ts, s := testServer(t, 1)
+	code, body := call(t, "POST", ts.URL+"/v1/receipts", "", `{"variant":"code","task_type":"bugfix","model":"mm","harness":"h1","self_outcome":"unknown"}`)
+	if code != 201 {
+		t.Fatalf("receipt: %d %v", code, body)
+	}
+	o := fmt.Sprintf(`{"receipt_id":%q,"receipt_token":%q,"ci_passed":false,"accepted":true,"reused":true,"edited":0}`, body["receipt_id"], body["receipt_token"])
+	if code, m := call(t, "POST", ts.URL+"/v1/outcomes", "", o); code != 201 {
+		t.Fatalf("outcome: %d %v", code, m)
+	}
+	rows, err := s.st.rows(filter{variant: "code", task: "bugfix"})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows %v %v", rows, err)
+	}
+	if score, _, _ := evaluate(&rows[0]); score != 0 || rows[0].reused != nil {
+		t.Errorf("score %v reused %v", score, rows[0].reused)
+	}
+}
+
+func TestSignalsAreRankedOneByOne(t *testing.T) {
+	ts, s := testServer(t, 1)
+	_, r := call(t, "POST", ts.URL+"/v1/receipts", "", `{"variant":"normal","task_type":"writing","model":"mm","harness":"h1","self_outcome":"unknown"}`)
+	id := r["receipt_id"].(string)
+	yes, no, heavy := true, false, 0.9
+	for _, o := range []OutcomeReq{{Source: "agent", Reused: &yes}, {Source: "human", Accepted: &yes}, {Source: "agent", Accepted: &no, Edited: &heavy}} {
+		if err := s.st.insertOutcome(id, 1, &o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() {
+		rows, err := s.st.rows(filter{variant: "normal", task: "writing"})
+		if err != nil || len(rows) != 1 || rows[0].reused == nil || !*rows[0].reused {
+			t.Fatalf("the rating wiped the agent's reuse report: %+v %v", rows, err)
+		}
+		// the rating decides: the agent's later "rewrote it" cannot overturn it
+		if score, w, _ := evaluate(&rows[0]); score != 1 || w != wHuman {
+			t.Errorf("score %v weight %v", score, w)
+		}
+	}
+	check()
+	// a row from before per-signal sources is rebuilt from the history
+	if _, err := s.st.db.Exec(`UPDATE receipt_latest SET reused=NULL, by_client=NULL, by_human=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if err := backfillLatest(s.st.db); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	// a git check cannot be overturned by a weaker failed-CI claim, and a weaker signal does not borrow its weight
+	if score, w, ver := evaluate(&recRow{surv: &yes, ci: &no, client: true, byClient: bSurv}); score != 1 || w != wVerified || !ver {
+		t.Errorf("git check overturned: %v %v %v", score, w, ver)
+	}
+	if _, w, ver := evaluate(&recRow{committed: &yes, ci: &yes, client: true, byClient: bCommitted}); w != wAgent || ver {
+		t.Errorf("borrowed weight: %v %v", w, ver)
 	}
 }

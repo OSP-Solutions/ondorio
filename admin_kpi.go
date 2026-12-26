@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"sort"
 	"strings"
 	"time"
@@ -99,7 +100,10 @@ func (s *Server) backlog() map[string]any {
 			old += n
 		}
 	}
-	return map[string]any{"by_variant": rows, "total": total, "over_7d": old}
+	// the alarm for checks that stopped running: git saw the commit over two weeks ago and no survival result has arrived
+	overdue := s.scalar(`SELECT COUNT(*) FROM receipt r JOIN receipt_latest l ON l.receipt_id=r.id WHERE r.status='ok' AND r.imported=0 AND r.variant='code'
+		AND l.committed=1 AND COALESCE(l.by_client,0)&1<>0 AND l.survived_7d IS NULL AND COALESCE(NULLIF(r.rcv,0),r.ts) < ?`, now-14*86400)
+	return map[string]any{"by_variant": rows, "total": total, "over_7d": old, "checks_overdue": overdue}
 }
 
 // feedback reports how the everyday-work feedback links perform: links handed out, links answered, and what people said.
@@ -107,7 +111,7 @@ func (s *Server) feedback(since int64) map[string]any {
 	ttl := int64(feedbackTTL / time.Second)
 	issued := s.scalar(`SELECT COUNT(*) FROM feedback_link WHERE exp - ? >= ?`, ttl, since)
 	answered := s.scalar(`SELECT COUNT(*) FROM feedback_link WHERE exp - ? >= ? AND uses > 0`, ttl, since)
-	rows := s.qrows(`SELECT COALESCE(SUM(accepted=1),0) AS useful, COALESCE(SUM(accepted=0),0) AS not_useful, ROUND(AVG(edited),2) AS avg_edited FROM outcome WHERE source='human' AND ts >= ?`, since)
+	rows := s.qrows(`SELECT COALESCE(SUM(accepted=1),0) AS useful, COALESCE(SUM(accepted=0),0) AS not_useful, ROUND(AVG(edited),2) AS avg_edited FROM outcome WHERE source IN ('human','late') AND ts >= ?`, since)
 	out := map[string]any{"issued": issued, "answered": answered}
 	if len(rows) > 0 {
 		for k, v := range rows[0] {
@@ -163,4 +167,116 @@ func (s *Server) answerQuality(w window) []map[string]any {
 	return out
 }
 
-var _ = sort.Strings
+// integrity compares, per tool, what agents said with what git showed, and how often anything was reported at all, so that staying
+// silent is visible. coverage is over the reports that could be checked: live coding work at least a day old.
+func (s *Server) integrity(where string, args []any) map[string]any {
+	rs, err := s.st.db.Query(`SELECT r.harness, r.self_outcome, r.variant, r.imported, COALESCE(NULLIF(r.rcv,0),r.ts), l.committed, l.ci_passed, l.pr_merged, l.survived_7d, l.rewritten,
+		COALESCE(l.by_client,0), EXISTS(SELECT 1 FROM outcome o WHERE o.receipt_id=r.id) FROM receipt r LEFT JOIN receipt_latest l ON l.receipt_id=r.id WHERE `+where, args...)
+	if err != nil {
+		return nil
+	}
+	defer rs.Close()
+	type tool struct{ receipts, reported, checked, saidSuccess, saidFail int }
+	tools := map[string]*tool{}
+	eligible, covered, dayAgo := 0, 0, time.Now().Unix()-86400
+	for rs.Next() {
+		var harness, self, variant string
+		var imported, reported bool
+		var rcv int64
+		var c, ci, pr, surv sql.NullInt64
+		var rw sql.NullFloat64
+		var byClient uint8
+		if rs.Scan(&harness, &self, &variant, &imported, &rcv, &c, &ci, &pr, &surv, &rw, &byClient, &reported) != nil {
+			continue
+		}
+		t := tools[harness]
+		if t == nil {
+			t = &tool{}
+			tools[harness] = t
+		}
+		t.receipts++
+		if reported {
+			t.reported++
+		}
+		if variant == variantCode && !imported && rcv <= dayAgo {
+			eligible++
+			if byClient != 0 {
+				covered++
+			}
+		}
+		if byClient == 0 {
+			continue
+		}
+		t.checked++
+		row := recRow{committed: nbool(c), ci: nbool(ci), pr: nbool(pr), surv: nbool(surv)}
+		if rw.Valid {
+			row.rewritten = &rw.Float64
+		}
+		ok, decided := verdict(row.only(byClient))
+		switch {
+		case !decided:
+		case self == "success" && !ok:
+			t.saidSuccess++
+		case self == "fail" && ok:
+			t.saidFail++
+		}
+	}
+	rows := []map[string]any{}
+	for _, name := range keysOf(tools) {
+		t := tools[name]
+		rows = append(rows, map[string]any{"harness": name, "receipts": t.receipts, "with_outcome": t.reported, "git_checked": t.checked, "said_success_git_failed": t.saidSuccess, "said_fail_git_succeeded": t.saidFail})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i]["receipts"].(int) > rows[j]["receipts"].(int) })
+	return map[string]any{"by_harness": rows[:min(len(rows), 30)], "eligible": eligible, "git_checked": covered}
+}
+
+// declared tallies the optional fields senders add, and the status fields of outcomes. Fixed vocabularies and short version labels only.
+func (s *Server) declared(where string, args []any) []map[string]any {
+	q := `SELECT j.key AS field, CAST(j.value AS TEXT) AS value, COUNT(*) AS receipts FROM receipt r, json_each(NULLIF(r.extra,'')) j
+		WHERE ` + where + ` AND j.key NOT IN ('approvals_by','tokens_cache_write','human_stops','permission_granted') GROUP BY 1,2
+		UNION ALL SELECT o.field, TRIM(o.value,'"'), COUNT(*) FROM outcome_status o JOIN receipt r ON r.id=o.receipt_id
+		WHERE ` + where + ` AND o.field IN ('ci_status','ci_reason','match','survival_method','closed_reason','changed_later') GROUP BY 1,2
+		ORDER BY 1, 3 DESC LIMIT 300`
+	return s.qrows(q, append(append([]any{}, args...), args...)...)
+}
+
+// sentFigures summarises the figures that are stored with a card and shown nowhere else.
+func (s *Server) sentFigures(where string, args []any) []map[string]any {
+	return s.qrows(`SELECT COUNT(*) AS receipts, COALESCE(SUM(r.requested_model<>'' AND r.requested_model<>r.model),0) AS other_model_asked,
+		COUNT(r.approvals) AS with_approvals, ROUND(AVG(r.approvals),1) AS avg_approvals, COUNT(r.wait_s) AS with_wait, CAST(AVG(r.wait_s) AS INTEGER) AS avg_wait_s,
+		COALESCE(SUM(r.prompted_by='report_link'),0) AS from_report_link, COALESCE(SUM(r.retry_of<>''),0) AS retries,
+		ROUND(100.0*SUM(r.retry_of<>'' AND r.self_outcome='success')/NULLIF(SUM(r.retry_of<>'' AND r.self_outcome<>'unknown'),0)) AS retry_success_pct,
+		ROUND(100.0*SUM(r.retry_of='' AND r.self_outcome='success')/NULLIF(SUM(r.retry_of='' AND r.self_outcome<>'unknown'),0)) AS other_success_pct,
+		ROUND(AVG(json_extract(NULLIF(r.extra,''),'$.human_stops')),1) AS avg_human_stops,
+		SUM(json_extract(NULLIF(r.extra,''),'$.approvals_by.permission')) AS approvals_permission,
+		SUM(json_extract(NULLIF(r.extra,''),'$.approvals_by.clarification')) AS approvals_clarification,
+		SUM(json_extract(NULLIF(r.extra,''),'$.approvals_by.correction')) AS approvals_correction
+		FROM receipt r WHERE `+where, args...)
+}
+
+// otherShare is, per week and model, how much of the work fell into an "other" class: a rise means the classes no longer fit.
+func (s *Server) otherShare(where string, args []any) []map[string]any {
+	return s.qrows(`SELECT date(r.ts,'unixepoch','-6 days','weekday 1') AS week, r.model AS model, COUNT(*) AS receipts,
+		SUM(r.task_type='other' OR r.subtype='other') AS other, ROUND(100.0*SUM(r.task_type='other' OR r.subtype='other')/COUNT(*)) AS other_pct
+		FROM receipt r WHERE `+where+` GROUP BY 1,2 ORDER BY 1 DESC, 3 DESC, 2 LIMIT 100`, args...)
+}
+
+// Thresholds of the burst report: how many in one hour is worth a look.
+const (
+	burstKeys    = 3
+	burstKeyless = 10
+)
+
+// bursts lists hours with many new device keys, and hours with many keyless cards for one model: the two cheap ways to look like
+// several independent senders. Counts by hour only; no address is stored anywhere.
+func (s *Server) bursts(since int64) map[string]any {
+	return map[string]any{
+		"registrations": s.qrows(`SELECT strftime('%Y-%m-%d %H:00', d.created, 'unixepoch') AS hour, COUNT(*) AS keys,
+			SUM(EXISTS(SELECT 1 FROM receipt r WHERE r.device_id=d.id AND COALESCE(NULLIF(r.rcv,0),r.ts)-d.created < 60)) AS sent_within_a_minute,
+			SUM(NOT EXISTS(SELECT 1 FROM receipt r WHERE r.device_id=d.id)) AS never_sent
+			FROM device d WHERE d.kind<>'anon' AND d.created >= ? GROUP BY 1 HAVING COUNT(*) >= ? ORDER BY 1 DESC LIMIT 50`, since, burstKeys),
+		"keyless": s.qrows(`SELECT strftime('%Y-%m-%d %H:00', r.rcv, 'unixepoch') AS hour, r.model AS model, COUNT(*) AS cards, COUNT(DISTINCT r.task_type) AS task_types,
+			SUM(r.status<>'ok') AS set_aside FROM receipt r WHERE r.imported=0 AND r.device_id LIKE 'an\_%' ESCAPE '\' AND r.rcv >= ?
+			GROUP BY 1,2 HAVING COUNT(*) >= ? ORDER BY 1 DESC LIMIT 50`, since, burstKeyless),
+	}
+}

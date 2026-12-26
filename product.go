@@ -140,11 +140,20 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 	rep["backlog"] = s.backlog()
 	rep["feedback"] = s.feedback(since)
 	rep["published"] = s.published()
+	rep["integrity"] = s.integrity(ok1, args)
+	rep["declared"] = s.declared(ok1, args)
+	rep["other_share"] = s.otherShare(ok1, args)
+	rep["bursts"] = s.bursts(since)
+	rep["sent_figures"] = s.sentFigures(ok1, args)
+	rep["ignored_fields"] = s.st.counts("ignored:", since)
+	rep["deleted"] = s.st.counts("deleted:", since) // cards their senders deleted: all, and those that had counted as failures
+	rep["not_sent"] = map[string]int{"declined": s.st.counts("declined", since)[""], "lost": s.st.counts("lost", since)[""]}
 	rep["top_devices"] = s.qrows("SELECT substr(r.device_id,1,11) AS device, COUNT(*) AS receipts, COUNT(DISTINCT r.model) AS models, SUM(r.status<>'ok') AS quarantined, MAX(r.ts) AS last_ts FROM receipt r WHERE "+where+" GROUP BY r.device_id ORDER BY receipts DESC LIMIT 15", args...)
 	rep["data_quality"] = s.qrows(`SELECT r.variant AS variant, COUNT(*) AS receipts,
 		SUM(r.tok_src <> '') AS with_tokens, SUM(r.tok_src = 'measured') AS tokens_measured,
 		SUM(r.dur_src <> '') AS with_duration, SUM(r.dur_src = 'measured') AS duration_measured, SUM(r.dur_src = 'inferred') AS duration_inferred,
-		SUM(r.cost_usd > 0) AS with_cost, SUM(r.subtype <> '' AND r.subtype <> 'other') AS with_subtype
+		SUM(r.cost_usd > 0) AS with_cost, SUM(r.subtype <> '' AND r.subtype <> 'other') AS with_subtype,
+		SUM(r.stack_state = 'missing') AS stack_missing, SUM(r.size_state = 'missing') AS size_missing, SUM(r.size_state = 'derived') AS size_derived
 		FROM receipt r WHERE `+ok1+` GROUP BY 1`, args...)
 	rep["notes"] = map[string]string{
 		"published": "Answers exist from the first report (min_n). A result page is indexed and listed in the sitemap once a class has index_min_n reports.",

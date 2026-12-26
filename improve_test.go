@@ -189,24 +189,24 @@ func TestRankByIntervalNotRawRate(t *testing.T) {
 		t.Fatalf("3 of 3 should have a wide interval: %+v", a.Models[1])
 	}
 	// the big model's interval overlaps the tiny one's, so there is no clear winner yet
-	if rec, why := pickRecommended(a.Models, 0); rec != nil || why == "" {
+	if rec, why := pickRecommended(a.Models, 0, 0); rec != nil || why == "" {
 		t.Fatalf("overlapping intervals must not recommend: %v %q", rec, why)
 	}
 	// a clearly better model does get named
 	rows = append(verifiedRows(100, "good", 95, now), verifiedRows(100, "poor", 40, now)...)
 	a = aggregate(rows, 3, "code", rep)
-	if rec, _ := pickRecommended(a.Models, 0); rec != "good" {
+	if rec, _ := pickRecommended(a.Models, 0, 0); rec != "good" {
 		t.Fatalf("clear winner expected: %+v", a.Models)
 	}
 	// one model alone is recommended
-	if rec, _ := pickRecommended(a.Models[:1], 0); rec != "good" {
+	if rec, _ := pickRecommended(a.Models[:1], 0, 0); rec != "good" {
 		t.Fatalf("single model: %v", rec)
 	}
 }
 
 func TestLoneModelThatMostlyFailsIsNotRecommended(t *testing.T) {
 	for _, m := range []ModelRow{{Model: "one-failure", N: 1, Success: 0}, {Model: "even-split", N: 2, Success: .5}, {Model: "mostly-fails", N: 9, Success: .2}} {
-		if rec, why := pickRecommended([]ModelRow{m}, 0); rec != nil || why == "" {
+		if rec, why := pickRecommended([]ModelRow{m}, 0, 0); rec != nil || why == "" {
 			t.Fatalf("%s must not be recommended: %v", m.Model, rec)
 		}
 	}
@@ -231,12 +231,13 @@ func TestWeakerSourceCannotOverturnStrongerOne(t *testing.T) {
 	}
 	send("rated", OutcomeReq{Source: "human", ReceiptID: "rated", Accepted: &no})
 	send("rated", OutcomeReq{Source: "agent", ReceiptID: "rated", Accepted: &yes, Reused: &yes})
-	if latest("rated", "accepted") != 0 || latest("rated", "reused") != -1 || latest("rated", "human") != 1 {
+	// signals the rating did not send are kept, but only the accepted one counts as the person's
+	if latest("rated", "accepted") != 0 || latest("rated", "reused") != 1 || latest("rated", "by_human") != int(bAccepted) {
 		t.Fatal("the agent overturned the rating")
 	}
 	send("checked", OutcomeReq{Source: "agent", ReceiptID: "checked", Accepted: &yes, CIPassed: &yes})
 	send("checked", OutcomeReq{Source: "client", ReceiptID: "checked", Committed: &no})
-	if latest("checked", "accepted") != -1 || latest("checked", "ci_passed") != -1 || latest("checked", "committed") != 0 {
+	if latest("checked", "ci_passed") != 1 || latest("checked", "committed") != 0 || latest("checked", "by_client") != int(bCommitted) {
 		t.Fatal("agent claims must not take the weight of a git check")
 	}
 	send("checked", OutcomeReq{Source: "client", ReceiptID: "checked", CIPassed: &no})
@@ -249,7 +250,7 @@ func TestWeakerSourceCannotOverturnStrongerOne(t *testing.T) {
 func TestRecommendationRespectsBudget(t *testing.T) {
 	c1, c2 := 1.0, 9.0
 	ms := []ModelRow{{Model: "pricey", CILo: .9, CIHi: .99, CostP50: &c2}, {Model: "cheap", Success: .8, N: 5, CILo: .3, CIHi: .9, CostP50: &c1}}
-	rec, _ := pickRecommended(ms, 2)
+	rec, _ := pickRecommended(ms, 2, 0)
 	if rec != "cheap" || ms[0].WithinBudget == nil || *ms[0].WithinBudget {
 		t.Fatalf("budget must exclude the pricey model: %v %+v", rec, ms)
 	}
@@ -591,7 +592,8 @@ func TestReceiptLatestKeepsNewestNonNull(t *testing.T) {
 		t.Fatalf("rows %v %v", rows, err)
 	}
 	r0 := rows[0]
-	if r0.committed != nil || r0.ci != nil || r0.surv == nil || !*r0.surv || r0.rewritten == nil || *r0.rewritten != 0.3 || !r0.client {
+	// signals the client did not send are kept from the agent
+	if r0.committed == nil || !*r0.committed || r0.ci == nil || r0.surv == nil || !*r0.surv || r0.rewritten == nil || *r0.rewritten != 0.3 || !r0.client {
 		t.Fatalf("latest signals wrong: committed=%v ci=%v surv=%v rw=%v client=%v", r0.committed, r0.ci, r0.surv, r0.rewritten, r0.client)
 	}
 }

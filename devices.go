@@ -56,9 +56,7 @@ func (s *Server) hRevoke(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, &apiErr{Code: 500, Msg: "could not delete"})
 			return
 		}
-		s.cmu.Lock() // results computed from this data must not outlive it in the cache
-		s.cache = map[string]cacheEnt{}
-		s.cmu.Unlock()
+		s.dropCaches()
 		writeJSON(w, 200, envelope("ondorio.device", map[string]any{"revoked": true, "deleted_receipts": n,
 			"note": "The key is revoked and every receipt and outcome from this device is deleted. Published results update within about a minute."}))
 		return

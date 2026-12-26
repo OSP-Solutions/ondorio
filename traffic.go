@@ -298,6 +298,9 @@ func (r *Recorder) record(s *Server, req *http.Request, sw *statusWriter, start 
 	if strings.HasPrefix(path, "/f/") { // a feedback link's token is a bearer secret: never keep it in traffic counts
 		path = "/f/{token}"
 	}
+	if strings.HasPrefix(path, "/v1/receipts/") && path != "/v1/receipts/batch" { // counts must not say whose card was deleted
+		path = "/v1/receipts/{id}"
+	}
 	if len(path) > 200 {
 		path = path[:200]
 	}
@@ -513,6 +516,8 @@ func (r *Recorder) purge(days int) {
 	r.st.db.Exec(`DELETE FROM tr_client WHERE hour < ?`, cut/3600)
 	r.st.db.Exec(`DELETE FROM tr_chan WHERE hour < ?`, cut/3600)
 	r.st.db.Exec(`DELETE FROM tr_chan_v WHERE hour < ?`, cut/3600)
+	r.st.db.Exec(`DELETE FROM day_count WHERE day < ?`, cut/86400)
+	r.st.db.Exec(`DELETE FROM receipt_gone WHERE rcv < ?`, time.Now().Add(-badWindow).Unix()) // no longer affects any limit or mark
 }
 
 // run flushes every few seconds and prunes old rows hourly. Call once from main.

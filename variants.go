@@ -162,14 +162,12 @@ func subtypesFor(variant, category string) []string {
 	return codeSubtypes[category]
 }
 
-// inferVariant keeps old clients working: they never sent a variant and always meant code.
+// inferVariant resolves a missing variant the way a stored v2 card does, so a query reads the data such a card lands in:
+// a task type of normal mode (including "other", which both modes have) is normal, anything else is code.
 func inferVariant(v, category string) string {
 	v = normVariant(v)
 	if v != "" {
 		return v
-	}
-	if in(taskTypes, category) {
-		return variantCode
 	}
 	if in(generalDomains, category) {
 		return variantGeneral

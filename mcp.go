@@ -33,24 +33,27 @@ const cardSchema = `{"type":"object","description":"A task card: enums, numbers 
 "scope":` + scopeSchema + `,
 "stack":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"languages/frameworks (code) or tools (normal, optional), lowercase short names such as go, nextjs, postgres"},"size":{"type":"string","enum":["S","M","L","XL"],"description":"overall task size; optional when scope is given, it is derived from it"},
 "model":{"type":"string","description":"the model id that did the work, e.g. claude-sonnet-5-5 (lowercase letters, digits, dots, dashes)"},"harness":{"type":"string","description":"the tool or client the model ran in, e.g. claude-code, cursor, chatgpt, api"},
-"tokens":{"type":"object","description":"optional: your own token usage for this task if you can see it; omit if unknown, do not guess","properties":{"in":{"type":"integer","minimum":0,"description":"input tokens"},"out":{"type":"integer","minimum":0,"description":"output tokens"},"cached":{"type":"integer","minimum":0,"description":"tokens read from cache"}}},
+"tokens":{"type":"object","description":"optional: your own token usage for this task if you can see it; omit if unknown, do not guess","properties":{"in":{"type":"integer","minimum":0,"description":"input tokens, including tokens written to the cache"},"out":{"type":"integer","minimum":0,"description":"output tokens"},"cached":{"type":"integer","minimum":0,"description":"tokens read from cache"}}},
 "duration_s":{"type":"integer","minimum":0,"description":"optional: seconds the task took; if omitted, Ondorio uses the time since your preflight when available"},
 "derived_from":{"type":"string","enum":["own","ondorio","docs","other"],"description":"optional: where the approach came from; use ondorio if you followed a preflight recommendation (such receipts do not count as independent evidence)"},"measured":{"type":"array","items":{"type":"string","enum":["tokens","duration"]},"description":"optional: which of tokens/duration were measured by software rather than estimated"},"cost_usd_est":{"type":"number","minimum":0,"description":"optional: estimated cost of the task in US dollars"},
 "approach":{"type":"array","items":{"type":"string"},"description":"tags describing how the work was done, from ondorio_taxonomy for the chosen variant"},
 "failure_tags":{"type":"array","items":{"type":"string"},"description":"tags describing what went wrong, from ondorio_taxonomy for the chosen variant"},
 "requested_model":{"type":"string","description":"optional: the model asked for, when it differs from the one that ran"},
+"observed_model":{"type":"string","description":"optional: the model id read from the session log by software; stored, never shown to others"},
+"harness_version":{"type":"string","maxLength":40,"description":"optional: version of the harness (letters, digits, . _ + -); stored, never shown to others"},
 "approvals":{"type":"integer","minimum":0,"description":"optional: how many times a person had to approve something"},"wait_s":{"type":"integer","minimum":0,"description":"optional: seconds spent waiting for a person"},
 "retry_of":{"type":"string","description":"optional: receipt_id of an earlier attempt at the same task"},
 "approach_note":{"type":"string","maxLength":280,"description":"optional free note, stored but never shown to other agents; no secrets or code"},
 "self_outcome":{"type":"string","enum":["success","partial","fail","unknown"],"description":"your own judgement of how it went; unknown = no evidence either way and carries no weight"},"occurred_at":{"type":"string","description":"optional RFC 3339 time the work happened, for importing past sessions (at most 400 days back)"},
 "repo_hash":{"type":"string","description":"optional hex digest identifying the repository without revealing it (salted hash of the git remote)"},
+"run_id":{"type":"string","description":"optional: the run_id from a preflight answer; times this task from that lookup"},
 "device_key":{"type":"string","description":"optional: a device key the user created; omit it for an anonymous card"}},
 "required":["task_type","model","harness","self_outcome"],"additionalProperties":false}`
 
 const outcomeSchema = `{"type":"object","description":"What happened to an earlier receipt. Send at least one signal and only what you actually observed.","properties":{
 "receipt_id":{"type":"string","description":"the receipt_id returned by ondorio_receipt"},"source":{"type":"string","enum":["client","agent"],"description":"client = measured by software from git/CI; agent = observed and reported by you (default)"},
-"committed":{"type":"boolean","description":"code: the work was committed"},"ci_passed":{"type":"boolean","description":"code: CI passed on it"},"pr_merged":{"type":"boolean","description":"code: the pull request was merged"},
-"survived_7d":{"type":"boolean","description":"code: the change was still in place after seven days"},"rewritten":{"type":"number","minimum":0,"maximum":1,"description":"code: share of the change that was later rewritten, 0 to 1"},
+"committed":{"type":"boolean","description":"code: the work was committed"},"ci_passed":{"type":"boolean","description":"code: the CI runs on it passed (does not mean any tests ran)"},"pr_merged":{"type":"boolean","description":"code: the pull request was merged"},
+"survived_7d":{"type":"boolean","description":"code: after seven days the change was still on the default branch, not reverted and not nearly all removed"},"rewritten":{"type":"number","minimum":0,"maximum":1,"description":"code: share of the change that was later rewritten, 0 to 1"},
 "accepted":{"type":"boolean","description":"normal: the output was used"},"edited":{"type":"number","minimum":0,"maximum":1,"description":"normal: share of the output changed by hand, 0 to 1"},
 "reused":{"type":"boolean","description":"normal: the output was used again later"},
 "receipt_token":{"type":"string","description":"the receipt_token returned with an anonymous receipt; authorizes this outcome when no device key is used"},
@@ -64,6 +67,10 @@ const preflightSchema = `{"type":"object","description":"Describe the task you a
 "spec":{"type":"string","enum":["clear","partial","vague"],"description":"how well specified the task is"},"autonomy":{"type":"string","enum":["one-shot","guided","interactive"],"description":"how independently the agent will work"},
 "grounding":{"type":"string","enum":["none","provided","search"],"description":"normal mode only: whether sources are provided or searched"},"audience":{"type":"string","enum":["self","team","customers","public","expert"],"description":"normal mode only: who the output is for"},
 "budget_usd":{"type":"number","minimum":0,"description":"optional: spending limit in US dollars; models whose typical cost exceeds it are flagged"},
+"include_unknown_cost":{"type":"boolean","description":"with budget_usd: keep models with no reported cost as candidates"},
+"exclude":{"type":"array","items":{"type":"string","enum":["imported","provisional","self_report","thin_medians"]},"description":"optional: leave these out of the success rate (still counted), or thin_medians to drop medians from few reports"},
+"recommend":{"type":"string","enum":["all","checked"],"description":"optional: checked names a model from git-checked reports only"},
+"detail":{"type":"boolean","description":"optional: add per-model counts of what each figure rests on"},
 "scope":{"type":"string","enum":["global","me"],"description":"global (default) uses all reports; me uses only this device's own receipts and needs device_key or an Authorization header"},
 "device_key":{"type":"string","description":"optional: a device key; needed for scope me. If sent, the call time is kept briefly in memory so the task duration can be computed"}},"required":["task_type"],"additionalProperties":false}`
 
@@ -85,7 +92,7 @@ func ann(title string, readOnly, idempotent bool, openWorld ...bool) map[string]
 }
 
 var tools = []map[string]any{
-	{"name": "ondorio_preflight", "title": "Look up what worked", "annotations": ann("Look up what worked", true, true), "description": "Look up which models and approaches have tended to succeed on similar work; useful when a user wants to know what has held up before a substantial task. Pass variant (code or normal), task_type, and as much of subtype/scope as you know; the answer says how specific the match was and how old the evidence is. Returns structured aggregate data only and stores nothing from the request; if device_key is passed, the call time is kept briefly in memory so the task duration can be computed. Optional scope me limits the answer to this device's own receipts.", "inputSchema": json.RawMessage(preflightSchema)},
+	{"name": "ondorio_preflight", "title": "Look up what worked", "annotations": ann("Look up what worked", true, true), "description": "Look up which models and approaches have tended to succeed on similar work; useful when a user wants to know what has held up before a substantial task. Pass variant (code or normal), task_type, and as much of subtype/scope as you know; the answer says how specific the match was and how old the evidence is. Returns structured aggregate data only and keeps nothing from the request beyond a count for that kind of work; the answer carries a random run_id, held in memory for a day; if device_key is passed, the call time is kept briefly in memory so the task duration can be computed. Optional scope me limits the answer to this device's own receipts.", "inputSchema": json.RawMessage(preflightSchema)},
 	{"name": "ondorio_classify", "title": "Classify a task", "annotations": ann("Classify a task", true, true), "description": "Classify a one-sentence task description into mode (code or normal), task_type, subtype, scope buckets and suggested context, plus ready-to-use preflight parameters. Deterministic keyword matching; the text is not stored. Read-only.", "inputSchema": json.RawMessage(classifySchema)},
 	{"name": "ondorio_receipt", "title": "Record a finished task", "annotations": ann("Record a finished task", false, false, true), "description": "Publish a finished task as an anonymous task card: enums, numbers and an optional short note (max 280 characters, stored, never shown to other agents). The card has no field for prompts or code. The note is not scanned for secrets, code or personal data, so keep those out of it or leave it empty. Publish only when the user has approved this card. Without a device key the card gets a one-off identity and the response includes a receipt_token that authorizes reporting its outcome later. A device_key, which only the user creates, groups cards from one device. Required: task_type, model, harness, self_outcome. Returns a receipt_id.", "inputSchema": json.RawMessage(cardSchema)},
 	{"name": "ondorio_outcome", "title": "Report what happened", "annotations": ann("Report what happened", false, true, true), "description": "Report what happened to an earlier receipt. normal mode: accepted (was the output used), edited (share changed by hand, 0-1), reused. code mode: committed, ci_passed, pr_merged, survived_7d, rewritten (0-1). Send at least one signal. Send only results that were actually observed, and only with the user's approval. Authenticate with the device key that sent the receipt, or with the receipt_token returned for an anonymous receipt. Repeating a report with the same values is harmless.", "inputSchema": json.RawMessage(outcomeSchema)},
@@ -188,6 +195,9 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if !s.newDv.allow(s.ip(r)) {
 			return nil, &apiErr{Code: 429, Msg: "rate limit exceeded"}
 		}
+		if e := s.regAllow(r); e != nil {
+			return nil, e
+		}
 	case isWrite:
 		if !s.write.allow(s.ip(r)) {
 			return nil, &apiErr{Code: 429, Msg: "rate limit exceeded"}
@@ -226,6 +236,11 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 			Period    string  `json:"period"`
 			Scope     string  `json:"scope"`
 			DeviceKey string  `json:"device_key"`
+
+			Exclude            []string `json:"exclude"`
+			Recommend          string   `json:"recommend"`
+			Detail             bool     `json:"detail"`
+			IncludeUnknownCost bool     `json:"include_unknown_cost"`
 		}
 		ign, e := lenientJSON(args, &a)
 		if e != nil {
@@ -240,7 +255,16 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if e != nil {
 			return nil, e
 		}
-		pq := pfQuery{Variant: a.Variant, Task: a.TaskType, Subtype: a.Subtype, Stack: st, Size: a.Size, Files: a.Files, LOC: a.LOC, Ctx: a.Ctx, Budget: a.Budget, Period: a.Period, Device: dev, Scope: scope}
+		exclude, e := parseExclude(a.Exclude)
+		if e != nil {
+			return nil, e
+		}
+		recommend, e := parseRecommend(a.Recommend)
+		if e != nil {
+			return nil, e
+		}
+		pq := pfQuery{Variant: a.Variant, Task: a.TaskType, Subtype: a.Subtype, Stack: st, Size: a.Size, Files: a.Files, LOC: a.LOC, Ctx: a.Ctx, Budget: a.Budget, Period: a.Period, Device: dev, Scope: scope,
+			Exclude: exclude, Recommend: recommend, Detail: a.Detail, IncludeUnknownCost: a.IncludeUnknownCost}
 		v, e := s.doPreflight(pq)
 		if e != nil {
 			return nil, e
@@ -250,13 +274,13 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if len(ign) > 0 {
 			x["ignored_fields"] = ign
 		}
-		return withExtra(v, x), nil
+		return s.withRun(withExtra(v, x), pq), nil
 	case "ondorio_receipt":
 		var a struct {
 			Card
 			DeviceKey string `json:"device_key"`
 		}
-		ign, e := lenientJSON(args, &a)
+		ign, e := s.decodeCard(args, &a, &a.Card)
 		if e != nil {
 			return nil, e
 		}
@@ -274,6 +298,7 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 				extra[k] = v
 			}
 			extra["identity"], extra["receipt_token"] = "anonymous", tok
+			extra["delete_how"] = deleteHow(id, true)
 			return envelope("ondorio.receipt", extra), nil
 		}
 		dev, e := s.auth(key)
@@ -287,6 +312,7 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		for k, v := range s.receiptExtra(id, &a.Card) {
 			extra[k] = v
 		}
+		extra["delete_how"] = deleteHow(id, false)
 		return envelope("ondorio.receipt", extra), nil
 	case "ondorio_me":
 		var a struct {
@@ -318,10 +344,11 @@ func (s *Server) callTool(r *http.Request, name string, args json.RawMessage) (a
 		if e != nil {
 			return nil, e
 		}
-		if e := s.doOutcome(dev, &a.OutcomeReq); e != nil {
+		unused, e := s.doOutcome(dev, &a.OutcomeReq)
+		if e != nil {
 			return nil, e
 		}
-		return envelope("ondorio.outcome", map[string]any{"ok": true}), nil
+		return envelope("ondorio.outcome", outcomeBody(unused, &a.OutcomeReq)), nil
 	}
 	return nil, &apiErr{Code: 404, Msg: "unknown tool"}
 }

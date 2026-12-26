@@ -36,6 +36,7 @@
 
   function status(r) {
     if (/^set aside/.test(r.why)) return ["set aside", "danger"];
+    if (r.over_cap) return ["over the limit", "info"];
     if (r.counts) return /reduced weight/.test(r.why) ? ["counts, reduced weight", "info"] : ["counts", "ok"];
     return r.needs_outcome ? ["needs an outcome", "warn"] : ["waiting for evidence", "warn"];
   }
@@ -47,8 +48,8 @@
     btns.forEach(function (b) { b.disabled = true; });
     var body = { receipt_id: r.receipt_id, source: "agent" };
     if (r.variant === "code") body.committed = value; else body.accepted = value;
-    api("POST", "/v1/outcomes", body, key).then(function () {
-      box.replaceChildren(el("span", { class: "badge ok", text: "Thanks, outcome recorded" }));
+    api("POST", "/v1/outcomes", body, key).then(function (d) {
+      box.replaceChildren(el("span", { class: "badge ok", text: d.not_used ? "Kept, not used: a stronger source already decides" : "Thanks, outcome recorded" }));
     }).catch(function (err) {
       btns.forEach(function (b) { b.disabled = false; });
       box.appendChild(el("span", { class: "msg err", role: "alert", text: err.message }));
@@ -62,19 +63,39 @@
     no.addEventListener("click", function () { report(r, box, [yes, no], false); });
     box.appendChild(el("span", { class: "m", text: q }));
     box.appendChild(yes); box.appendChild(no);
+    if (r.variant === "code") box.appendChild(el("span", { class: "m", text: "Counts as a reported result, not a git-checked one." }));
+    return box;
+  }
+
+  // There is no editing: a wrong report is deleted and sent again.
+  function remover(r) {
+    var box = el("div", { class: "act" });
+    var del = el("button", { type: "button", class: "sm", text: "Delete this report" });
+    del.addEventListener("click", function () {
+      if (!window.confirm("Delete this report and its outcomes? This cannot be undone.")) return;
+      del.disabled = true;
+      api("DELETE", "/v1/receipts/" + encodeURIComponent(r.receipt_id), null, key).then(function () {
+        window.location.reload();
+      }).catch(function (err) {
+        del.disabled = false;
+        box.appendChild(el("span", { class: "msg err", role: "alert", text: err.message }));
+      });
+    });
+    box.appendChild(del);
     return box;
   }
 
   api("GET", "/v1/me", null, key).then(function (d) {
     var s = d.summary || {}, rc = d.receipts || {};
     var weight = Math.round((d.weight || 0) * 100) + "% weight";
-    var ramp = s.full_weight_in_days > 0 ? weight + ", full in " + s.full_weight_in_days + " days" : "full weight";
+    var ramp = s.marked_down ? weight + " because many recent reports were set aside" : s.full_weight_in_days > 0 ? weight + ", full in " + s.full_weight_in_days + " days" : "full weight";
     var head = el("p", { class: "fresh" }, el("span", { text: "Your device" }), el("span", { text: "registered " + d.registered }), el("span", { text: "counts at " + ramp }));
     var tiles = el("ul", { class: "tiles" },
       tile("Total reports", rc.total || 0, (rc.live || 0) + " live, " + (rc.imported || 0) + " imported"),
       tile("Counting", s.counting || 0, "carry weight in results"),
       tile("Waiting", s.waiting || 0, "need an outcome or git evidence"),
       tile("Set aside", s.set_aside || 0, "kept, never counted"));
+    if (s.over_cap) tiles.appendChild(tile("Over the limit", s.over_cap, "in the report count, add no weight"));
     var list = el("ul", { class: "rcpts" });
     (d.recent || []).forEach(function (r) {
       var st = status(r);
@@ -84,6 +105,7 @@
         el("span", { class: "badge " + st[1], text: st[0] })),
         el("p", { text: r.why }));
       if (r.needs_outcome) li.appendChild(action(r));
+      li.appendChild(remover(r));
       list.appendChild(li);
     });
     show(head, tiles, el("h2", { text: "Latest " + (d.recent || []).length + " reports" }), (d.recent || []).length ? list : callout("No reports yet."),

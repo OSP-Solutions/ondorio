@@ -120,20 +120,30 @@ test("settle reports squash-merged work as unknown, not lost", async () => {
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   try {
     assert.equal((await run(["settle"], repo, { ...env, ONDORIO_API: "http://127.0.0.1:" + srv.address().port })).code, 0);
-    assert.deepEqual(sent, [], "neither survived:false nor rewritten:1 is sent");
+    assert.ok(sent.every((x) => !("survived_7d" in x) && !("rewritten" in x)), "neither survived:false nor rewritten:1 is sent");
   } finally { srv.close(); }
 });
 
-test("a key from ONDORIO_KEY gets a secret, stable salt for repository hashes", async () => {
-  const hashFor = async (key) => {
-    const { repo, env } = setup();
-    execFileSync("git", ["remote", "add", "origin", "https://example.test/a/b.git"], { cwd: repo });
+test("the repository salt is the machine's own or the team's, never derived from ONDORIO_KEY", async () => {
+  const URL_ = "https://example.test/a/b.git";
+  const machine = () => { const m = setup(); execFileSync("git", ["remote", "add", "origin", URL_], { cwd: m.repo }); return m; };
+  const hashFrom = async ({ repo, env }, extra) => {
     const { srv, seen, url } = await server();
-    try { json(await run(["receipt"], repo, { ...env, ONDORIO_API: url, ONDORIO_KEY: key }, card("code"))); return seen.receipts[0].repo_hash; }
+    try { json(await run(["receipt"], repo, { ...env, ONDORIO_API: url, ONDORIO_KEY: "odk_one", ONDORIO_REPO_SALT: "", ...extra }, card("code"))); assert.ok(!JSON.stringify(seen.receipts[0]).includes("team-secret")); return seen.receipts[0].repo_hash; }
     finally { srv.close(); }
   };
-  const first = await hashFor("odk_one");
-  assert.equal(first, await hashFor("odk_one"), "the same on another machine with the same key");
-  assert.notEqual(first, await hashFor("odk_two"));
-  assert.notEqual(first, createHmac("sha256", "env").update("https://example.test/a/b.git").digest("hex").slice(0, 32), "not guessable from the URL alone");
+  const hmac = (salt) => createHmac("sha256", salt).update(URL_).digest("hex").slice(0, 32);
+  const a = machine(), b = machine();
+  const first = await hashFrom(a);
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.equal(await hashFrom(a), first, "stable on one machine");
+  assert.equal(await hashFrom(a, { ONDORIO_KEY: "odk_two" }), first, "the key plays no part");
+  assert.notEqual(await hashFrom(b), first, "another machine with the same key has its own salt");
+  const fromKey = createHmac("sha256", "odk_one").update("ondorio-repo-salt").digest("hex").slice(0, 32);
+  assert.notEqual(first, hmac(fromKey), "the server, knowing the key, cannot recompute it");
+  assert.equal(first, hmac(read(path.join(a.config, "repo-salt.json")).salt));
+  const team = await hashFrom(a, { ONDORIO_REPO_SALT: "team-secret" });
+  assert.equal(team, hmac("team-secret"));
+  assert.equal(await hashFrom(b, { ONDORIO_REPO_SALT: "team-secret\n" }), team, "members match, whatever their salt files say");
+  assert.ok(!fs.readdirSync(a.config).some((f) => fs.readFileSync(path.join(a.config, f), "utf8").includes("team-secret")), "the team secret is not saved");
 });

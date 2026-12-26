@@ -12,13 +12,13 @@ import (
 // that has not reached that minimum.
 func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	cacheable(w)
-	var receipts, live, imported, verified, contributors, taskTypes, weighted int
+	var receipts, live, imported, verified, keyed, taskTypes, weighted int
 	q := func(dst *int, sql string) { s.st.db.QueryRow(sql).Scan(dst) }
 	q(&receipts, `SELECT COUNT(*) FROM receipt WHERE status='ok'`)
 	q(&live, `SELECT COUNT(*) FROM receipt WHERE status='ok' AND imported=0`)
 	q(&imported, `SELECT COUNT(*) FROM receipt WHERE status='ok' AND imported=1`)
 	q(&verified, `SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE o.source='client' AND r.status='ok'`)
-	q(&contributors, `SELECT COUNT(DISTINCT device_id) FROM receipt WHERE status='ok'`)
+	q(&keyed, `SELECT COUNT(DISTINCT device_id) FROM receipt WHERE status='ok' AND device_id NOT LIKE 'an\_%' ESCAPE '\'`)
 	q(&taskTypes, `SELECT COUNT(*) FROM (SELECT 1 FROM receipt WHERE status='ok' GROUP BY variant, task_type)`)
 
 	// receipts that carry weight in results: reported live with a known outcome, or backed by a client-checked (git) outcome
@@ -26,14 +26,14 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	tasks, _ := s.publishedCells()
 	var groups []group
 	for _, vi := range variantInfos {
-		g := group{Title: modeLabel(vi.variant) + ": task types with results", Desc: fmt.Sprintf("Each has reports from at least %d independent contributors. Other results can be read but are not listed here.", s.cfg.IndexMinN)}
+		g := group{Title: modeLabel(vi.variant) + ": task types with results", Desc: fmt.Sprintf("Each has reports from at least %d independent contributors (keyless cards are not counted as contributors). Other results can be read but are not listed here.", s.cfg.IndexMinN)}
 		for _, c := range tasks {
 			if c.Variant == vi.variant {
 				g.Links = append(g.Links, link{Label: humanize(c.Task), URL: vi.base + "/" + c.Task})
 			}
 		}
 		if len(g.Links) == 0 {
-			g = group{Title: modeLabel(vi.variant) + ": no task type has results yet", Desc: fmt.Sprintf("A task type is listed here once %d independent contributors have reported on it.", s.cfg.IndexMinN)}
+			g = group{Title: modeLabel(vi.variant) + ": no task type has results yet", Desc: fmt.Sprintf("A task type is listed here once %d independent contributors have reported on it. Keyless cards are not counted as contributors.", s.cfg.IndexMinN)}
 		}
 		groups = append(groups, g)
 	}
@@ -57,15 +57,15 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	tiles := []tile{
 		{"Live or git-checked", fmt.Sprint(weighted), "reported live with a known outcome, or confirmed by git"},
 		{"Recorded", fmt.Sprint(receipts), fmt.Sprintf("%d live, %d imported from past sessions", live, imported)},
-		{"Contributors", fmt.Sprint(contributors), "distinct devices, including anonymous cards"},
+		{"Keyed senders", fmt.Sprint(keyed), "distinct device keys; keyless cards are not counted"},
 		{"Checked from git", fmt.Sprint(verified), "receipts with a client-measured outcome"},
 		{"Task types with results", fmt.Sprintf("%d of %d", len(tasks), taskTypes), "of those that have receipts"},
 	}
-	intro := fmt.Sprintf("%d receipts were reported live with a known outcome or confirmed by git evidence, out of %d recorded from %d contributors. Imported history that git has not confirmed counts only at the lowest weight.",
-		weighted, receipts, contributors)
+	intro := fmt.Sprintf("%d receipts were reported live with a known outcome or confirmed by git evidence, out of %d recorded. Senders with a device key: %d (keyless cards are not counted as senders). Imported history that git has not confirmed counts only at the lowest weight.",
+		weighted, receipts, keyed)
 	crumbs := []crumb{{"Ondorio", "/"}, {"State of the data", "/state"}}
 	p := &page{
-		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups, Tiles: tiles, Progress: progress, Weeks: weeks, WeeksText: weeksText, ProgressDesc: fmt.Sprintf("Task types with fewer than %d independent contributors, so not listed above. Answers are available from the first report.", s.cfg.IndexMinN),
+		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups, Tiles: tiles, Progress: progress, Weeks: weeks, WeeksText: weeksText, ProgressDesc: fmt.Sprintf("Task types with fewer than %d independent contributors, so not listed above. Keyless cards are not counted as contributors. Answers are available from the first report.", s.cfg.IndexMinN),
 		Desc: "How much outcome data Ondorio has, how many independent contributors are behind it, and which task types already have results. Counts only; no per-model figures below the minimum.",
 		H1:   "State of the data", Intro: intro, JSON: "/v1/stats",
 	}
@@ -85,7 +85,8 @@ type weekBar struct {
 	Label          string
 	N              int
 	Live, Imported int
-	Pct            int // bar height, percent of the busiest week
+	LivePct        int // heights of the two parts of the bar, percent of the busiest week
+	ImpPct         int
 }
 
 // weeklyReceipts counts receipts per week (by the date of the work, newest last) for the last n weeks. Counts only.
@@ -103,9 +104,10 @@ func (s *Server) weeklyReceipts(n int) ([]weekBar, string) {
 			}
 		}
 	}
-	max, total := 0, 0
-	for _, c := range counts {
+	max, total, imported := 0, 0, 0
+	for i, c := range counts {
 		total += c
+		imported += imp[i]
 		if c > max {
 			max = c
 		}
@@ -115,8 +117,8 @@ func (s *Server) weeklyReceipts(n int) ([]weekBar, string) {
 		start := time.Unix(now-int64(n-i)*wk, 0).UTC()
 		out[i] = weekBar{Label: start.Format("Jan 2"), N: c, Live: c - imp[i], Imported: imp[i]}
 		if max > 0 {
-			out[i].Pct = c * 100 / max
+			out[i].LivePct, out[i].ImpPct = (c-imp[i])*100/max, imp[i]*100/max
 		}
 	}
-	return out, fmt.Sprintf("%d receipts in the last %d weeks, by date of the work", total, n)
+	return out, fmt.Sprintf("%d receipts in the last %d weeks, by date of the work: %d reported live (solid), %d imported from past sessions (faded)", total, n, total-imported, imported)
 }

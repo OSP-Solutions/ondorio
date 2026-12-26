@@ -18,7 +18,8 @@ import (
 
 const (
 	feedbackTTL  = 7 * 24 * time.Hour
-	feedbackUses = 5 // a person may change their mind a few times; no more
+	feedbackLate = 83 * 24 * time.Hour // after that the link still takes an answer for this long, at lower weight (90 days in all)
+	feedbackUses = 5                   // a person may change their mind a few times; no more
 )
 
 var reFeedbackTok = regexp.MustCompile(`^fb_[a-z2-7]{20}$`)
@@ -49,39 +50,62 @@ func (s *Server) newFeedbackURL(receiptID string) string {
 func (s *Server) receiptExtra(id string, c *Card) map[string]any {
 	x := map[string]any{"receipt_id": id, "outcome_reporting": "optional; ondorio_outcome (POST /v1/outcomes) accepts observed results for this receipt_id"}
 	if c.setAside != "" {
-		x["set_aside"] = c.setAside // kept, not counted
+		x["set_aside"] = c.setAside // kept, not counted; older clients read this one for duplicates only
+	}
+	if c.treatment != nil {
+		x["treatment"] = c.treatment
+	}
+	if ref := rawString(c.Reference); ref != "" {
+		x["reference"] = ref // the sender's own label, so it can match this answer to its task
 	}
 	if len(c.droppedTags) > 0 {
-		x["dropped_tags"] = c.droppedTags // not in the taxonomy (see /v1/taxonomy); the card was recorded without them
+		x["dropped_tags"] = c.droppedTags // not usable (tags: see /v1/taxonomy); the card was recorded without them
 	}
+	if c.noteRemoved {
+		x["note_removed"] = "the note held a web link or instruction-like text, so it was not stored; the rest of the card was recorded"
+	}
+	norm := map[string]any{}
 	if len(c.stackNorm) > 0 {
-		x["normalized"] = map[string]any{"stack": c.stackNorm}
+		norm["stack"] = c.stackNorm
+	}
+	if len(c.aliased) > 0 {
+		norm["fields"] = c.aliased
+	}
+	if len(norm) > 0 {
+		x["normalized"] = norm
+	}
+	// live cards that were not set aside: where the sender's model stands for this task type
+	if c.treatment != nil && c.treatment["status"] != "set_aside" && !backdated(c, time.Now()) {
+		if cmp := s.comparison(c); cmp != nil {
+			x["comparison"] = cmp
+		}
 	}
 	if c.Variant == variantGeneral {
 		if u := s.newFeedbackURL(id); u != "" {
 			x["feedback_url"] = u
-			x["feedback_note"] = "Optional link for the person to open within 7 days to rate this output; do not open or submit it yourself. It works only for this receipt and asks for no text."
+			x["feedback_note"] = "Optional link for the person to open within 7 days to rate this output (a later answer, up to 90 days, counts less); do not open or submit it yourself. It works only for this receipt and asks for no text."
 		}
 	}
 	return x
 }
 
-func (s *Server) feedbackToken(r *http.Request) (hash, receiptID string, code int, msg string) {
+func (s *Server) feedbackToken(r *http.Request) (hash, receiptID string, late bool, code int, msg string) {
 	tok := r.PathValue("token")
 	if !reFeedbackTok.MatchString(tok) {
-		return "", "", 404, "This link is not valid."
+		return "", "", false, 404, "This link is not valid."
 	}
 	h := hashKey(tok)
 	rid, exp, uses, ok := s.st.feedbackLink(h)
+	now := time.Now().Unix()
 	switch {
 	case !ok:
-		return "", "", 404, "This link is not valid."
-	case time.Now().Unix() > exp:
-		return "", "", 410, "This link has expired."
+		return "", "", false, 404, "This link is not valid."
+	case now > exp+int64(feedbackLate/time.Second):
+		return "", "", false, 410, "This link has expired."
 	case uses >= feedbackUses:
-		return "", "", 410, "This link has been used the maximum number of times."
+		return "", "", false, 410, "This link has been used the maximum number of times."
 	}
-	return h, rid, 200, ""
+	return h, rid, now > exp, 200, ""
 }
 
 func feedbackPage(w http.ResponseWriter, code int, body string) {
@@ -99,7 +123,7 @@ func feedbackPage(w http.ResponseWriter, code int, body string) {
 
 // hFeedbackGet shows the question. It never records anything: link previews and crawlers fetch with GET.
 func (s *Server) hFeedbackGet(w http.ResponseWriter, r *http.Request) {
-	_, _, code, msg := s.feedbackToken(r)
+	_, _, _, code, msg := s.feedbackToken(r)
 	if code != 200 {
 		feedbackPage(w, code, "<h1>Link unavailable</h1><p>"+html.EscapeString(msg)+"</p>")
 		return
@@ -116,7 +140,7 @@ func (s *Server) hFeedbackGet(w http.ResponseWriter, r *http.Request) {
 
 // hFeedbackPost records the answer as a human outcome for the receipt behind the link.
 func (s *Server) hFeedbackPost(w http.ResponseWriter, r *http.Request) {
-	hash, receiptID, code, msg := s.feedbackToken(r)
+	hash, receiptID, late, code, msg := s.feedbackToken(r)
 	if code != 200 {
 		feedbackPage(w, code, "<h1>Link unavailable</h1><p>"+html.EscapeString(msg)+"</p>")
 		return
@@ -128,6 +152,9 @@ func (s *Server) hFeedbackPost(w http.ResponseWriter, r *http.Request) {
 	}
 	var o OutcomeReq
 	o.ReceiptID, o.Source = receiptID, "human"
+	if late {
+		o.Source = "late"
+	}
 	switch r.PostForm.Get("answer") {
 	case "up":
 		yes := true
@@ -153,8 +180,9 @@ func (s *Server) hFeedbackPost(w http.ResponseWriter, r *http.Request) {
 	feedbackPage(w, 200, "<h1>Thank you</h1><p>Your answer was recorded.</p>")
 }
 
-// closestResult names the nearest other kind of work in the same variant that already has a published result, clearly labelled as
-// different work, so an empty answer points somewhere. It returns nil when no category has a result.
+// closestResult names another kind of work in the same variant that already has a published result: of those, the one with the
+// most contributors, not the most similar one. It is clearly labelled as different work, so an empty answer points somewhere. It
+// returns nil when no category has a result.
 func (s *Server) closestResult(variant, task string, since int64) map[string]any {
 	variant = inferVariant(variant, task)
 	tried := 0

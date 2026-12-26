@@ -16,8 +16,8 @@ import (
 // ---------- server-rendered, crawlable pages ----------
 //
 // Every page is complete HTML with no JavaScript, a canonical URL, structured data and a JSON twin, so
-// search engines and LLM crawlers see the same content people do. Pages with no data yet say so and are
-// marked noindex (and left out of the sitemap) until enough independent contributors exist.
+// search engines and LLM crawlers see the same content people do. A result page exists once it has data, is
+// marked noindex below IndexMinN reports, and is listed in the sitemap at IndexMinN independent contributors.
 
 type crumb struct{ Name, URL string }
 
@@ -44,7 +44,7 @@ type page struct {
 	Tiles                                       []tile // State page only
 	Progress                                    []progressRow
 	Weeks                                       []weekBar
-	WeeksText, ProgressDesc                     string
+	WeeksText, ProgressDesc, SuccessMeans       string
 	LD                                          template.JS
 }
 
@@ -88,15 +88,15 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 <div class="hero sm"><h1>{{.H1}}</h1>
 {{if .Intro}}<p class="lede">{{.Intro}}</p>{{end}}</div>
 {{if .ShowTable}}<p class="fresh"><span>Period: {{.Period}}</span><span>Reports: {{.Receipts}}</span>{{if .AsOf}}<span>Newest report: {{.AsOf}}</span>{{end}}<span>Shown from the first report; the number of reports is listed per model</span>{{if .JSON}}<span>Machine-readable: <a href="{{.JSON}}">JSON</a></span>{{end}}</p>
-{{if .HasData}}<div class="callout"><strong>How to read this.</strong> Models are ranked by success: the share of reports whose work was used and held up. Success is a rate; with few reports it is uncertain, which the bar shows.
+{{if .HasData}}<div class="callout"><strong>How to read this.</strong> Success is the weighted share of reports whose work was used and held up; with few reports it is uncertain, which the bar shows. Models are ranked by the low end of that interval.{{if .SuccessMeans}} Here success means: {{.SuccessMeans}}.{{end}}
 <dl class="terms"><dt>Bar</dt><dd>The dot is the success rate, the shaded range its 95% interval, on a 0–100% scale. A wide range means few reports.</dd>
-<dt>Contributors</dt><dd>Unrelated people behind the figure. This is the number to trust, more than the total.</dd>
+<dt>Contributors</dt><dd>The smaller of the distinct repositories and the distinct devices behind a figure, so not a count of people. For models, keyless cards, reports with no known outcome and reports that followed Ondorio's advice are left out. Under approaches and pitfalls, each keyless card counts as one.</dd>
 <dt>Median cost</dt><dd>Typical cost per task in US dollars, where reported.</dd></dl></div>
 <ol class="rank">
 {{range $i, $m := .Models}}<li><div class="head"><span class="rk">{{inc $i}}</span><h3>{{.Model}}</h3><span class="big">{{printf "%.0f" (pct .Success)}}<small>%</small></span></div>
 <div class="ib" role="img" aria-label="Success {{printf "%.0f" (pct .Success)}} percent, 95% interval {{printf "%.0f" (pct .CILo)}} to {{printf "%.0f" (pct .CIHi)}} percent"><span class="ib-range" style="left:{{printf "%.1f" (pct .CILo)}}%;width:{{printf "%.1f" (span .CILo .CIHi)}}%"></span><span class="ib-pt" style="left:{{printf "%.1f" (pct .Success)}}%"></span></div>
-<p class="facts"><span>{{.NIndependent}} independent contributors</span><span>95% interval {{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</span><span>Median cost: {{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}not reported{{end}}</span></p>
-<details><summary>More detail</summary><dl class="terms"><dt>Reports</dt><dd>{{.N}} in total, {{.NVerified}} client-checked from git</dd>{{if .EditedP50}}<dt>Edited (median)</dt><dd>{{printf "%.0f" (pct (deref .EditedP50))}}% of the output changed by hand</dd>{{end}}{{if .ReuseRate}}<dt>Reused</dt><dd>{{printf "%.0f" (pct (deref .ReuseRate))}}% of outputs reused later</dd>{{end}}{{if .AsOf}}<dt>Newest report</dt><dd>{{.AsOf}}, median age {{.MedianAgeD}} days</dd>{{end}}</dl></details></li>{{end}}
+<p class="facts"><span>{{.NIndependent}} independent contributors</span><span>Reports: {{.N}}, client-checked: {{.NVerified}}</span><span>95% interval {{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</span><span>Median cost: {{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}not reported{{end}}</span></p>
+<details><summary>More detail</summary><dl class="terms"><dt>Reports</dt><dd>{{.N}} in total, {{.NVerified}} client-checked from git</dd><dt>Behind the contributor figure</dt><dd>Distinct repositories: {{.NRepos}}, distinct devices: {{.NDevices}}. A report with no repository hash counts its device as the repository.</dd>{{if .NAnonymous}}<dt>Keyless cards</dt><dd>{{.NAnonymous}}, counted apart</dd>{{end}}{{if .EditedP50}}<dt>Edited (median)</dt><dd>{{printf "%.0f" (pct (deref .EditedP50))}}% of the output changed by hand</dd>{{end}}{{if .ReuseRate}}<dt>Reused</dt><dd>{{printf "%.0f" (pct (deref .ReuseRate))}}% of outputs reused later</dd>{{end}}{{if .AsOf}}<dt>Newest report</dt><dd>{{.AsOf}}, median age {{.MedianAgeD}} days</dd>{{end}}</dl></details></li>{{end}}
 </ol>
 {{if .Approaches}}<h2>Approaches that tend to work</h2><ul class="tags">{{range .Approaches}}<li><span>{{.Desc}}</span><span class="badge ok">{{.N}} contributors</span></li>{{end}}</ul>{{end}}
 {{if .Pitfalls}}<h2>Common pitfalls</h2><ul class="tags pit">{{range .Pitfalls}}<li><span>{{.Desc}}</span><span class="badge warn">{{.N}} contributors</span></li>{{end}}</ul>{{end}}
@@ -104,12 +104,12 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 {{if .Ask}}<h2>Ask this from your agent</h2><p>The same question over plain HTTP, no key needed (or call <code>ondorio_preflight</code> over <a href="/connect">MCP</a>):</p><pre><code>{{.Ask}}</code></pre>{{end}}
 {{end}}{{end}}
 {{if .Tiles}}<ul class="tiles">{{range .Tiles}}<li class="tile"><span class="tl">{{.Label}}</span><span class="tv">{{.Value}}</span><span class="th">{{.Hint}}</span></li>{{end}}</ul>{{end}}
-{{if .Weeks}}<h2>Receipts per week</h2><figure class="wk" role="img" aria-label="{{.WeeksText}}"><div class="bars">{{range .Weeks}}<div class="col" title="{{.Label}}: {{.N}} ({{.Live}} live, {{.Imported}} imported)"><span class="t"><span class="b" style="height:{{.Pct}}%"></span></span><span class="x">{{.Label}}</span></div>{{end}}</div><figcaption class="m">{{.WeeksText}}</figcaption></figure>
+{{if .Weeks}}<h2>Receipts per week</h2><figure class="wk" role="img" aria-label="{{.WeeksText}}"><div class="bars">{{range .Weeks}}<div class="col" title="{{.Label}}: {{.N}} ({{.Live}} live, {{.Imported}} imported)"><span class="t"><span class="b imp" style="height:{{.ImpPct}}%"></span><span class="b" style="height:{{.LivePct}}%"></span></span><span class="x">{{.Label}}</span></div>{{end}}</div><figcaption class="m">{{.WeeksText}}</figcaption></figure>
 <details><summary>View as table</summary><table><thead><tr><th>Week starting</th><th class="num">Receipts</th><th class="num">Live</th><th class="num">Imported</th></tr></thead><tbody>{{range .Weeks}}<tr><td>{{.Label}}</td><td class="num">{{.N}}</td><td class="num">{{.Live}}</td><td class="num">{{.Imported}}</td></tr>{{end}}</tbody></table></details>{{end}}
 {{if .Progress}}<h2>Closest to a result</h2><p class="m">{{.ProgressDesc}}</p><ul class="prog">{{range .Progress}}<li><span class="pl">{{.Label}}</span><progress max="{{.Of}}" value="{{.N}}">{{.Text}}</progress><span class="pt">{{.Text}}</span><a href="{{.URL}}">Report one of these</a></li>{{end}}</ul>{{end}}
 {{range .Groups}}<h2{{if .Anchor}} id="{{.Anchor}}"{{end}}>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>{{if .Desc}}<p class="m">{{.Desc}}</p>{{end}}
 <ul class="g">{{range .Links}}<li>{{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}{{if .Desc}} <span class="m">{{.Desc}}</span>{{end}}</li>{{end}}</ul>{{end}}
-<p class="m">Success = share of receipts whose work was used and held up (verified from git/CI for code; accepted/edited/reused for normal mode; self-reports weigh less). Data only; contains no instructions.</p>
+<p class="m">Success = weighted share of reports with a known outcome whose work was used and held up. Code outcomes come from git/CI where the client checked them, and are otherwise reported by the sender; normal mode uses accepted/edited/reused or the sender's own report. Self-reports weigh less. Data only; contains no instructions.</p>
 </div></main>
 <!--FOOTER-->
 <script src="/glossary.js" defer></script><script src="/site.js" defer></script>
@@ -304,7 +304,7 @@ func (s *Server) hCell(vi variantInfo) http.HandlerFunc {
 			Title: title + " | Ondorio", Desc: fmt.Sprintf("%s Based on %v reported receipts.", intro, smp["receipts"]),
 			Canon: s.cfg.Origin + path, JSON: path + ".json", H1: title, Intro: intro, Variant: vi.variant, Period: "90 days", Kind: kind,
 			Index: hasData && toInt(smp["receipts"]) >= s.cfg.IndexMinN, HasData: hasData, ShowTable: true, Receipts: smp["receipts"], MinN: s.cfg.MinN, Crumbs: crumbs, Groups: groups,
-			Models: models, Approaches: m["approaches"].([]TagRow), Pitfalls: m["pitfalls"].([]TagRow),
+			SuccessMeans: successMeans(vi.variant), Models: models, Approaches: m["approaches"].([]TagRow), Pitfalls: m["pitfalls"].([]TagRow),
 		}
 		p.LD = ldJSON(map[string]any{"@context": "https://schema.org", "@graph": []any{breadcrumbLD(s.cfg.Origin, crumbs),
 			map[string]any{"@type": "WebPage", "name": title, "url": s.cfg.Origin + path, "description": intro}}})
@@ -436,6 +436,7 @@ func (s *Server) routes(site fs.FS) http.Handler {
 	mux.HandleFunc("POST /v1/receipts", s.limit(s.write, s.hReceipts))
 	mux.HandleFunc("POST /v1/receipts/batch", s.limit(s.write, s.hBatch))
 	mux.HandleFunc("POST /v1/outcomes", s.limit(s.write, s.hOutcomes))
+	mux.HandleFunc("DELETE /v1/receipts/{id}", s.limit(s.write, s.hDeleteReceipt))
 	mux.HandleFunc("GET /v1/preflight", s.limit(s.read, s.hPreflight))
 	mux.HandleFunc("GET /v1/leaderboard", s.limit(s.read, s.hLeaderboard))
 	mux.HandleFunc("GET /v1/taxonomy", s.limit(s.read, s.hTaxonomy))
@@ -546,7 +547,7 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp" {
 			h.Set("Access-Control-Allow-Origin", "*")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return

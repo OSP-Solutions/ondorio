@@ -87,8 +87,8 @@
         var pr = d.progress || {};
         box.appendChild(el("p", { text: "No results for this kind of task yet. That is normal while Ondorio is new: go ahead with your own judgement, then record how it went in step 3." }));
         if (pr.needed > 0) {
-          box.appendChild(el("p", { class: "m", text: pr.contributors + " of " + pr.needed + " contributors have reported this kind of task so far." }));
-          box.appendChild(el("progress", { max: String(pr.needed), value: String(Math.min(pr.contributors, pr.needed)) }));
+          box.appendChild(el("p", { class: "m", text: pr.contributors + " of " + pr.needed + " contributors needed to list this kind of task on the State page (keyless cards are not counted)." }));
+          box.appendChild(el("progress", { max: String(pr.needed), value: String(pr.contributors) }));
         }
         box.appendChild(el("p", {}, el("a", { class: "btn", href: "#t3", text: "Record how yours went" })));
         return;
@@ -148,7 +148,7 @@
         var sig = {}, any = false;
         if (variant === "normal") {
           var used = $("f-used").value;
-          if (used) { sig.accepted = used !== "no"; any = true; if (used === "edited") sig.edited = 0.5; if (used === "yes") sig.edited = 0.05; }
+          if (used) { sig.accepted = used !== "no"; any = true; if (used === "edited") sig.edited = 0.25; if (used === "rewrote") sig.edited = 0.75; if (used === "yes") sig.edited = 0.05; }
           if ($("f-reused").checked) { sig.reused = true; any = true; }
         }
         return (any ? api("POST", "/v1/outcomes", Object.assign({ receipt_id: r.receipt_id, source: "agent" }, sig), key) : Promise.resolve()).then(function () { return r; });
