@@ -144,6 +144,7 @@ func (s *Server) buildProduct(q url.Values) map[string]any {
 	rep["declared"] = s.declared(ok1, args)
 	rep["other_share"] = s.otherShare(ok1, args)
 	rep["bursts"] = s.bursts(since)
+	rep["verified_weekly"] = s.verifiedWeekly(since)
 	rep["sent_figures"] = s.sentFigures(ok1, args)
 	rep["ignored_fields"] = s.st.counts("ignored:", since)
 	rep["deleted"] = s.st.counts("deleted:", since) // cards their senders deleted: all, and those that had counted as failures

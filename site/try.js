@@ -83,6 +83,8 @@
     api("GET", "/v1/preflight?" + q).then(function (d) {
       say("m-ask", "");
       var box = $("answer"); box.replaceChildren(); box.hidden = false;
+      var ds = d.data_status;
+      if (ds) box.appendChild(el("p", { class: "m", text: ds.note + " Reports: " + ds.reports + ", senders: " + ds.senders + ", checked from git: " + ds.git_checked + "." }));
       if (!d.models || !d.models.length) {
         var pr = d.progress || {};
         box.appendChild(el("p", { text: "No results for this kind of task yet. That is normal while Ondorio is new: go ahead with your own judgement, then record how it went in step 3." }));
@@ -93,14 +95,24 @@
         box.appendChild(el("p", {}, el("a", { class: "btn", href: "#t3", text: "Record how yours went" })));
         return;
       }
-      box.appendChild(el("p", { class: "m", text: "Confidence: " + d.confidence + ". Matched on " + (d.match && d.match.level ? d.match.level : "task") + ". Based on " + d.sample.receipts + " reports. The bar shows the success rate and its 95% interval; a wide bar means few reports." }));
+      box.appendChild(el("p", { class: "m", text: "Confidence: " + d.confidence + ". Matched on " + (d.match && d.match.level ? d.match.level : "task") + ". A model gets a success rate and a rank only from 3 reports with a known outcome, from at least 2 senders." }));
       var ol = el("ol", { class: "rank" });
       d.models.forEach(function (m, i) {
         var lo = Math.round(m.ci_lo * 100), hi = Math.round(m.ci_hi * 100), ok = Math.round(m.success * 100);
-        var ib = el("div", { class: "ib", role: "img", "aria-label": "Success " + ok + " percent, 95% interval " + lo + " to " + hi + " percent" }, el("span", { class: "ib-range" }), el("span", { class: "ib-pt" }));
-        ib.firstChild.style.left = lo + "%"; ib.firstChild.style.width = Math.max(hi - lo, 1) + "%"; ib.lastChild.style.left = ok + "%";
-        ol.appendChild(el("li", {}, el("div", { class: "head" }, el("span", { class: "rk", text: String(i + 1) }), el("h3", { text: m.model }), el("span", { class: "big", text: String(ok) }, el("small", { text: "%" }))), ib,
-          el("p", { class: "facts" }, el("span", { text: m.n_independent + " independent contributors" }), el("span", { text: "95% interval " + lo + "–" + hi + "%" }))));
+        // same floor as the server's pages (ModelRow.Ranked)
+        var known = m.n - m.n_unknown, ranked = known >= 3 && m.n_independent + Math.min(m.n_anonymous, 1) >= 2;
+        var head = el("div", { class: "head" }, el("span", { class: "rk", text: ranked ? String(i + 1) : "–" }), el("h3", { text: m.model }),
+          ranked ? el("span", { class: "big", text: String(ok) }, el("small", { text: "%" })) : el("span", { class: "badge warn", text: "too few to rank" }));
+        var li = el("li", {}, head);
+        if (ranked) {
+          var ib = el("div", { class: "ib", role: "img", "aria-label": "Success " + ok + " percent, 95% interval " + lo + " to " + hi + " percent" }, el("span", { class: "ib-range" }), el("span", { class: "ib-pt" }));
+          ib.firstChild.style.left = lo + "%"; ib.firstChild.style.width = Math.max(hi - lo, 1) + "%"; ib.lastChild.style.left = ok + "%";
+          li.appendChild(ib);
+        }
+        li.appendChild(el("p", { class: "facts" }, el("span", { text: "Reports: " + m.n + ", known outcome: " + known }), el("span", { text: m.n_independent + " independent contributors" }),
+          ranked ? el("span", { text: "95% interval " + lo + "–" + hi + "%" }) : null,
+          el("span", { text: m.cost_p50_usd == null ? "Cost: not reported" : "Median cost: $" + m.cost_p50_usd.toFixed(2) + ", reported on " + m.cost_n + " of " + m.n })));
+        ol.appendChild(li);
       });
       box.appendChild(ol);
       (d.approaches || []).forEach(function (a) { box.appendChild(el("p", { class: "m", text: "Tends to work: " + a.desc })); });

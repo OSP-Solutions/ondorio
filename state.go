@@ -12,17 +12,8 @@ import (
 // that has not reached that minimum.
 func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	cacheable(w)
-	var receipts, live, imported, verified, keyed, taskTypes, weighted int
-	q := func(dst *int, sql string) { s.st.db.QueryRow(sql).Scan(dst) }
-	q(&receipts, `SELECT COUNT(*) FROM receipt WHERE status='ok'`)
-	q(&live, `SELECT COUNT(*) FROM receipt WHERE status='ok' AND imported=0`)
-	q(&imported, `SELECT COUNT(*) FROM receipt WHERE status='ok' AND imported=1`)
-	q(&verified, `SELECT COUNT(DISTINCT o.receipt_id) FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE o.source='client' AND r.status='ok'`)
-	q(&keyed, `SELECT COUNT(DISTINCT device_id) FROM receipt WHERE status='ok' AND device_id NOT LIKE 'an\_%' ESCAPE '\'`)
-	q(&taskTypes, `SELECT COUNT(*) FROM (SELECT 1 FROM receipt WHERE status='ok' GROUP BY variant, task_type)`)
-
-	// receipts that carry weight in results: reported live with a known outcome, or backed by a client-checked (git) outcome
-	q(&weighted, `SELECT COUNT(*) FROM receipt r WHERE r.status='ok' AND ((r.imported=0 AND r.self_outcome<>'unknown') OR EXISTS(SELECT 1 FROM outcome o WHERE o.receipt_id=r.id AND o.source='client'))`)
+	c := s.st.publicCounts()
+	receipts, live, imported, verified, keyed, taskTypes, weighted := c.Recorded, c.Live, c.Imported, c.Verified, c.Keyed, c.TaskTypes, c.Weighted
 	tasks, _ := s.publishedCells()
 	var groups []group
 	for _, vi := range variantInfos {
@@ -63,6 +54,7 @@ func (s *Server) hStatePage(w http.ResponseWriter, r *http.Request) {
 	}
 	intro := fmt.Sprintf("%d receipts were reported live with a known outcome or confirmed by git evidence, out of %d recorded. Senders with a device key: %d (keyless cards are not counted as senders). Imported history that git has not confirmed counts only at the lowest weight.",
 		weighted, receipts, keyed)
+	intro = earlyStatement + " " + intro
 	crumbs := []crumb{{"Ondorio", "/"}, {"State of the data", "/state"}}
 	p := &page{
 		Title: "State of the Data: Ondorio Receipts and Coverage | Ondorio", Canon: s.cfg.Origin + "/state", Index: true, Crumbs: crumbs, Groups: groups, Tiles: tiles, Progress: progress, Weeks: weeks, WeeksText: weeksText, ProgressDesc: fmt.Sprintf("Task types with fewer than %d independent contributors, so not listed above. Keyless cards are not counted as contributors. Answers are available from the first report.", s.cfg.IndexMinN),

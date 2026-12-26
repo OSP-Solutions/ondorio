@@ -4,6 +4,23 @@ What changed, in plain words, newest first. One entry per released version; work
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-26
+
+### Saying how much data there is
+- Every lookup says how many reports and senders it rests on, how much comes from the largest sender, how big the whole dataset is, and whether models can be compared yet.
+- Result pages and the try form show a success rate and a rank only from 3 reports with a known outcome and at least 2 senders; below that they show counts.
+- The homepage, start and try pages say that the data is still early. The homepage example now looks like a real thin answer.
+- Median cost says how many reports it comes from.
+- The READMEs and the plugin description say that the data is still early.
+- The MCP server, plugin skill and lookup command tell agents to give report and sender counts with any figure.
+
+### Consistent numbers
+- The homepage and the state page use the same figures: senders with a device key that have sent something, not every key ever created.
+
+### Privacy and tools
+- The privacy page has a table of what leaves your machine, what is stored, who sees it and how to remove it, and `init` says it in two lines.
+- The npm client's outcome tool accepts `receipt_token` and `rewritten`, as the server does.
+
 ## 0.8.0 - 2026-12-26
 
 ### Scoring fixes

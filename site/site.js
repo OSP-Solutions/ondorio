@@ -37,7 +37,7 @@
       a.appendChild(l); a.appendChild(v); return a;
     };
     var ul = document.createElement("div"); ul.className = "tiles"; ul.setAttribute("role", "group"); ul.setAttribute("aria-label", "Live counts");
-    ul.appendChild(tile("Receipts", s.receipts)); ul.appendChild(tile("Contributors", s.devices)); ul.appendChild(tile("Checked from git", s.receipts_with_verified_outcome || 0));
+    ul.appendChild(tile("Receipts", s.recorded)); ul.appendChild(tile("Keyed senders", s.keyed_senders)); ul.appendChild(tile("Checked from git", s.git_checked || 0));
     el.replaceChildren(ul);
   }).catch(function () {});
 })();

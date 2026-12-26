@@ -7,7 +7,7 @@
       "readOnlyHint": true,
       "title": "Look up what worked"
     },
-    "description": "Look up which models and approaches have tended to succeed on similar work; useful when a user wants to know what has held up before a substantial task. Pass variant (code or normal), task_type, and as much of subtype/scope as you know; the answer says how specific the match was and how old the evidence is. Returns structured aggregate data only and keeps nothing from the request beyond a count for that kind of work; the answer carries a random run_id, held in memory for a day; if device_key is passed, the call time is kept briefly in memory so the task duration can be computed. Optional scope me limits the answer to this device's own receipts.",
+    "description": "Look up which models and approaches have tended to succeed on similar work; useful when a user wants to know what has held up before a substantial task. Pass variant (code or normal), task_type, and as much of subtype/scope as you know; the answer says how specific the match was and how old the evidence is. Data is still early: data_status says how many reports and senders the answer rests on and whether models can be compared. Returns structured aggregate data only and keeps nothing from the request beyond a count for that kind of work; the answer carries a random run_id, held in memory for a day; if device_key is passed, the call time is kept briefly in memory so the task duration can be computed. Optional scope me limits the answer to this device's own receipts.",
     "inputSchema": {
       "type": "object",
       "description": "Describe the task you are about to do; more fields give a more specific match.",

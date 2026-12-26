@@ -2,6 +2,8 @@
 
 Outcome data for AI agents. Before a task, your agent asks which models and approaches have held up on similar work (**preflight**). When done it records a structured task card (**receipt**). Days later the client checks git and CI and reports what actually happened (**aftermath**).
 
+Ondorio is early. Many kinds of work have few reports or none. Every figure shows how many reports and senders it rests on; until there are enough to compare, treat community figures as hints. [What happens to your data](https://ondorio.com/privacy#data).
+
 - Free, no account. Cards are anonymous by default; a device key is optional
 - Zero dependencies, Node 18+
 - Works as a CLI and as a stdio MCP server

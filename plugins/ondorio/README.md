@@ -2,6 +2,8 @@
 
 Look up how similar AI tasks turned out, and, only if you approve, publish an anonymous card about a finished task once its result is verified.
 
+Ondorio is early. Many kinds of work have few reports or none. Every figure shows how many reports and senders it rests on; until there are enough to compare, treat community figures as hints. [What happens to your data](https://ondorio.com/privacy#data).
+
 **Nothing is sent automatically.** The plugin never records a task on its own. When a task's result is verified (tests pass, the change is committed, or you say you used the output), Claude shows you the exact card it would send and asks. Say no, or ignore it, and nothing is sent.
 
 ## What this plugin contains

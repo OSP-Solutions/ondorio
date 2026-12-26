@@ -81,14 +81,14 @@ EOT
     "$0" contact --repo-only
     (cd client && npm test 2>&1 | grep -E "^ℹ (pass|fail)")
     echo
-    echo "Order: deploy first (./scripts/ship.sh deploy), then publish, so the live server already supports the 0.7.0 client."
+    V=$(python3 -c "import json;print(json.load(open('client/package.json'))['version'])")
+    echo "Order: deploy first (./scripts/ship.sh deploy), then publish, so the live server already supports the $V client."
     echo "Run these yourself (npm login/OTP and registry key are yours):"
     echo "  1. cd $PWD/client && npm publish"
-    echo "  2. npm view ondorio version        # repeat until it shows the new version"
+    echo "  2. npm view ondorio version        # repeat until it shows $V"
     echo "  3. cd $PWD/registry && mcp-publisher login http --domain ondorio.com --private-key \"\$(cat ~/.config/ondorio-registry/private-key.hex)\" && mcp-publisher publish"
-    echo "  4. Plugin: press Validate in the Anthropic directory portal on plugins/ondorio, then request a NEW review (this cancels the appeal)."
-    echo "  5. OpenAI / Glama / other portals: re-submit or re-sync with docs/openai-submission.md and docs/integrations.md."
-    echo "  6. ./scripts/ship.sh check         # repo, server, npm and registry all show 0.7.0"
+    echo "  4. Plugin and other portals: submit $V where you want it listed (docs/openai-submission.md, docs/integrations.md)."
+    echo "  5. ./scripts/ship.sh check         # repo, server, npm and registry all show $V"
     echo "Then run: ./scripts/ship.sh contact   # list of contact-address changes only you can do" ;;
   check)
     echo "repo   $(python3 -c "import json;print(json.load(open('client/package.json'))['version'])")"

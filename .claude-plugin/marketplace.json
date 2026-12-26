@@ -5,7 +5,7 @@
     {
       "name": "ondorio",
       "source": "./plugins/ondorio",
-      "description": "Look up how similar AI tasks turned out, and publish an anonymous result card only when you approve it after the work is verified."
+      "description": "Look up how similar AI tasks turned out, and publish an anonymous result card only when you approve it after the work is verified. The data is still early."
     }
   ]
 }

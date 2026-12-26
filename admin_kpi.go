@@ -143,6 +143,11 @@ func (r *Recorder) noteAnswer(v any) {
 	if c := answerConfidence(v); c != "" {
 		r.countMCP("mcp:answer:"+c, "2xx")
 	}
+	if m, _ := v.(map[string]any); m != nil {
+		if model, _ := m["recommended"].(string); model != "" {
+			r.countMCP("mcp:recommended", "2xx") // that one was given, not which
+		}
+	}
 }
 
 // answerQuality is how many preflight answers had data (low to high) versus none, in the window. This is the product's core promise.
@@ -160,11 +165,21 @@ func (s *Server) answerQuality(w window) []map[string]any {
 		}
 		rs.Close()
 	}
-	out := []map[string]any{}
+	var recommended int64
+	s.st.db.QueryRow(`SELECT COALESCE(SUM(requests),0) FROM tr_path WHERE hour >= ? AND hour < ? AND path = 'mcp:recommended'`, h0, h1).Scan(&recommended)
+	out := []map[string]any{{"confidence": "recommended", "answers": recommended}}
 	for _, c := range []string{"none", "single_report", "low", "medium", "high"} {
 		out = append(out, map[string]any{"confidence": c, "answers": got[c]})
 	}
 	return out
+}
+
+// verifiedWeekly is the north-star measure: reports that got a git-checked outcome, by the week it arrived, and the device keys
+// behind them. Keyless cards count as reports but not as senders.
+func (s *Server) verifiedWeekly(since int64) []map[string]any {
+	return s.qrows(`SELECT date(o.ts,'unixepoch','-6 days','weekday 1') AS week, COUNT(DISTINCT o.receipt_id) AS reports,
+		COUNT(DISTINCT CASE WHEN r.device_id NOT LIKE 'an\_%' ESCAPE '\' THEN r.device_id END) AS keyed_senders
+		FROM outcome o JOIN receipt r ON r.id=o.receipt_id WHERE o.source='client' AND r.status='ok' AND o.ts >= ? GROUP BY 1 ORDER BY 1 DESC`, since)
 }
 
 // integrity compares, per tool, what agents said with what git showed, and how often anything was reported at all, so that staying

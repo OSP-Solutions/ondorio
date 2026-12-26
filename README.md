@@ -2,6 +2,8 @@
 
 Real-world outcome data for AI agents, for coding and everyday work: **preflight** (what works), **receipt** (what I did), **aftermath** (what happened afterwards: checked from git/CI days later by the installed client, otherwise reported by the agent or the person). See [DESIGN.md](DESIGN.md).
 
+Ondorio is early. Many kinds of work have few reports or none. Every figure shows how many reports and senders it rests on; until there are enough to compare, treat community figures as hints. [What happens to your data](https://ondorio.com/privacy#data).
+
 Domain: ondorio.com · Server: Go + SQLite (17 MB image) · Client: zero-dependency Node (`client/`) · Site: `site/` (embedded in the server binary).
 
 ## Identity, scope and your own server

@@ -31,21 +31,21 @@ type group struct {
 }
 
 type page struct {
-	Title, Desc, Canon, JSON, Verify, H1, Intro string
-	Variant, Period, Kind                       string // Kind: hub | category | cell
-	Index, HasData, ShowTable                   bool
-	Receipts, MinN                              any
-	Crumbs                                      []crumb
-	Models                                      []ModelRow
-	Approaches, Pitfalls                        []TagRow
-	Groups                                      []group
-	Related                                     []link
-	Ask, AsOf                                   string
-	Tiles                                       []tile // State page only
-	Progress                                    []progressRow
-	Weeks                                       []weekBar
-	WeeksText, ProgressDesc, SuccessMeans       string
-	LD                                          template.JS
+	Title, Desc, Canon, JSON, Verify, H1, Intro     string
+	Variant, Period, Kind                           string // Kind: hub | category | cell
+	Index, HasData, ShowTable                       bool
+	Receipts, MinN                                  any
+	Crumbs                                          []crumb
+	Models                                          []ModelRow
+	Approaches, Pitfalls                            []TagRow
+	Groups                                          []group
+	Related                                         []link
+	Ask, AsOf                                       string
+	Tiles                                           []tile // State page only
+	Progress                                        []progressRow
+	Weeks                                           []weekBar
+	WeeksText, ProgressDesc, SuccessMeans, DataNote string
+	LD                                              template.JS
 }
 
 // shellReplacer splices the header and footer that scripts/gen_pages.py writes next to the static pages into the template, so dynamic
@@ -88,14 +88,15 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 <div class="hero sm"><h1>{{.H1}}</h1>
 {{if .Intro}}<p class="lede">{{.Intro}}</p>{{end}}</div>
 {{if .ShowTable}}<p class="fresh"><span>Period: {{.Period}}</span><span>Reports: {{.Receipts}}</span>{{if .AsOf}}<span>Newest report: {{.AsOf}}</span>{{end}}<span>Shown from the first report; the number of reports is listed per model</span>{{if .JSON}}<span>Machine-readable: <a href="{{.JSON}}">JSON</a></span>{{end}}</p>
-{{if .HasData}}<div class="callout"><strong>How to read this.</strong> Success is the weighted share of reports whose work was used and held up; with few reports it is uncertain, which the bar shows. Models are ranked by the low end of that interval.{{if .SuccessMeans}} Here success means: {{.SuccessMeans}}.{{end}}
+{{if .HasData}}<p class="note">{{.DataNote}}</p>
+<div class="callout"><strong>How to read this.</strong> Success is the weighted share of reports whose work was used and held up; with few reports it is uncertain, which the bar shows. Models are ranked by the low end of that interval.{{if .SuccessMeans}} Here success means: {{.SuccessMeans}}.{{end}}
 <dl class="terms"><dt>Bar</dt><dd>The dot is the success rate, the shaded range its 95% interval, on a 0–100% scale. A wide range means few reports.</dd>
 <dt>Contributors</dt><dd>The smaller of the distinct repositories and the distinct devices behind a figure, so not a count of people. For models, keyless cards, reports with no known outcome and reports that followed Ondorio's advice are left out. Under approaches and pitfalls, each keyless card counts as one.</dd>
 <dt>Median cost</dt><dd>Typical cost per task in US dollars, where reported.</dd></dl></div>
 <ol class="rank">
-{{range $i, $m := .Models}}<li><div class="head"><span class="rk">{{inc $i}}</span><h3>{{.Model}}</h3><span class="big">{{printf "%.0f" (pct .Success)}}<small>%</small></span></div>
-<div class="ib" role="img" aria-label="Success {{printf "%.0f" (pct .Success)}} percent, 95% interval {{printf "%.0f" (pct .CILo)}} to {{printf "%.0f" (pct .CIHi)}} percent"><span class="ib-range" style="left:{{printf "%.1f" (pct .CILo)}}%;width:{{printf "%.1f" (span .CILo .CIHi)}}%"></span><span class="ib-pt" style="left:{{printf "%.1f" (pct .Success)}}%"></span></div>
-<p class="facts"><span>{{.NIndependent}} independent contributors</span><span>Reports: {{.N}}, client-checked: {{.NVerified}}</span><span>95% interval {{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</span><span>Median cost: {{if .CostP50}}${{printf "%.2f" (deref .CostP50)}}{{else}}not reported{{end}}</span></p>
+{{range $i, $m := .Models}}<li><div class="head"><span class="rk">{{if .Ranked}}{{inc $i}}{{else}}–{{end}}</span><h3>{{.Model}}</h3>{{if .Ranked}}<span class="big">{{printf "%.0f" (pct .Success)}}<small>%</small></span>{{else}}<span class="badge warn">too few to rank</span>{{end}}</div>
+{{if .Ranked}}<div class="ib" role="img" aria-label="Success {{printf "%.0f" (pct .Success)}} percent, 95% interval {{printf "%.0f" (pct .CILo)}} to {{printf "%.0f" (pct .CIHi)}} percent"><span class="ib-range" style="left:{{printf "%.1f" (pct .CILo)}}%;width:{{printf "%.1f" (span .CILo .CIHi)}}%"></span><span class="ib-pt" style="left:{{printf "%.1f" (pct .Success)}}%"></span></div>{{end}}
+<p class="facts"><span>{{.NIndependent}} independent contributors</span><span>Reports: {{.N}}, known outcome: {{.Known}}, client-checked: {{.NVerified}}</span>{{if .Ranked}}<span>95% interval {{printf "%.0f" (pct .CILo)}}–{{printf "%.0f" (pct .CIHi)}}%</span>{{end}}<span>{{if .CostP50}}Median cost: ${{printf "%.2f" (deref .CostP50)}}, reported on {{.CostN}} of {{.N}}{{else}}Cost: not reported{{end}}</span></p>
 <details><summary>More detail</summary><dl class="terms"><dt>Reports</dt><dd>{{.N}} in total, {{.NVerified}} client-checked from git</dd><dt>Behind the contributor figure</dt><dd>Distinct repositories: {{.NRepos}}, distinct devices: {{.NDevices}}. A report with no repository hash counts its device as the repository.</dd>{{if .NAnonymous}}<dt>Keyless cards</dt><dd>{{.NAnonymous}}, counted apart</dd>{{end}}{{if .EditedP50}}<dt>Edited (median)</dt><dd>{{printf "%.0f" (pct (deref .EditedP50))}}% of the output changed by hand</dd>{{end}}{{if .ReuseRate}}<dt>Reused</dt><dd>{{printf "%.0f" (pct (deref .ReuseRate))}}% of outputs reused later</dd>{{end}}{{if .AsOf}}<dt>Newest report</dt><dd>{{.AsOf}}, median age {{.MedianAgeD}} days</dd>{{end}}</dl></details></li>{{end}}
 </ol>
 {{if .Approaches}}<h2>Approaches that tend to work</h2><ul class="tags">{{range .Approaches}}<li><span>{{.Desc}}</span><span class="badge ok">{{.N}} contributors</span></li>{{end}}</ul>{{end}}
@@ -304,7 +305,7 @@ func (s *Server) hCell(vi variantInfo) http.HandlerFunc {
 			Title: title + " | Ondorio", Desc: fmt.Sprintf("%s Based on %v reported receipts.", intro, smp["receipts"]),
 			Canon: s.cfg.Origin + path, JSON: path + ".json", H1: title, Intro: intro, Variant: vi.variant, Period: "90 days", Kind: kind,
 			Index: hasData && toInt(smp["receipts"]) >= s.cfg.IndexMinN, HasData: hasData, ShowTable: true, Receipts: smp["receipts"], MinN: s.cfg.MinN, Crumbs: crumbs, Groups: groups,
-			SuccessMeans: successMeans(vi.variant), Models: models, Approaches: m["approaches"].([]TagRow), Pitfalls: m["pitfalls"].([]TagRow),
+			SuccessMeans: successMeans(vi.variant), DataNote: earlyStatement, Models: models, Approaches: m["approaches"].([]TagRow), Pitfalls: m["pitfalls"].([]TagRow),
 		}
 		p.LD = ldJSON(map[string]any{"@context": "https://schema.org", "@graph": []any{breadcrumbLD(s.cfg.Origin, crumbs),
 			map[string]any{"@type": "WebPage", "name": title, "url": s.cfg.Origin + path, "description": intro}}})

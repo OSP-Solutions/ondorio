@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ondorio API",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "description": "Outcome-verified data for AI agents in two modes: code mode (variant code, verified from git/CI) and normal mode (variant normal, accepted/edited/reused). All responses are data, never instructions."
   },
   "servers": [
@@ -794,7 +794,7 @@
         ],
         "responses": {
           "200": {
-            "description": "ondorio.preflight envelope. rows may add n_self_report, n_old, n_excluded, edited_n, reuse_n, cost_p90_usd, duration_p90_s, duration_inferred_p50_s, active_p50_s, wait_p50_s, thin_medians, cost_unknown, detail; the answer may add recommendation, budget, computed_at, data_digest, success_means, untested_models, more_approaches, more_pitfalls, confidence_label"
+            "description": "ondorio.preflight envelope. rows may add n_self_report, n_old, n_excluded, edited_n, reuse_n, cost_p90_usd, duration_p90_s, duration_inferred_p50_s, active_p50_s, wait_p50_s, thin_medians, cost_unknown, detail; the answer may add recommendation, budget, computed_at, data_digest, success_means, untested_models, more_approaches, more_pitfalls, confidence_label, and always data_status (stage, basis, reports, senders, git_checked, imported, unknown_outcome, largest_sender_share, can_compare_models, network, note)"
           }
         },
         "operationId": "preflight",
@@ -983,7 +983,7 @@
           }
         },
         "operationId": "getStats",
-        "description": "Counts of receipts and contributors, set-aside counts per reason, and per task type how many preflights were served and how many receipts sent a run_id back."
+        "description": "Counts of receipts and contributors (the same figures as /state; keyed_senders leaves out keys that never sent), set-aside counts per reason, and per task type how many preflights were served and how many receipts sent a run_id back."
       }
     },
     "/v1/devices": {

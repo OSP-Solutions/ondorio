@@ -112,6 +112,7 @@ func rule(name, kind, pat string) agentRule {
 var agentRules = []agentRule{
 	rule("Ondorio client", "client", `^ondorio-client`),
 	rule("Claude / Anthropic", "client", `claude|anthropic`),
+	rule("Directory / health check", "crawler", `health-?check|glama|smithery|probe`), // before the tools rule: many say "mcp" too
 	rule("MCP / agent tools", "client", `mcp|cursor|codex|copilot|windsurf|cline|aider|openai-mcp`),
 	rule("Googlebot", "crawler", `googlebot|google-inspectiontool|googleother`),
 	rule("Bingbot", "crawler", `bingbot|msnbot`),

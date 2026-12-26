@@ -190,7 +190,7 @@ const dur = m => m == null ? "-" : m < 90 ? Math.round(m) + " min" : m < 2880 ? 
 // receipts per bucket (5 minutes, hours or days, whichever the range needs), following the mode filter
 function receiptSeries(p){ const by = {}; for(const r of p.timeline || []){ if(st.variant && r.variant !== st.variant) continue; const o = by[r.t] = by[r.t] || { t: r.t, receipts: 0, code: 0, normal: 0 }; o.receipts += r.receipts; o[r.variant] = (o[r.variant] || 0) + r.receipts; } return Object.values(by); }
 // preflight answers by confidence: "none" is the empty answer the product exists to remove
-function answersOf(t){ const a = {}; for(const r of t.answers || []) a[r.confidence] = r.answers; for(const k of ["none", "single_report", "low", "medium", "high"]) a[k] = a[k] || 0; a.total = a.none + a.single_report + a.low + a.medium + a.high; a.withData = a.total - a.none; return a; }
+function answersOf(t){ const a = {}; for(const r of t.answers || []) a[r.confidence] = r.answers; for(const k of ["none", "single_report", "low", "medium", "high", "recommended"]) a[k] = a[k] || 0; a.total = a.none + a.single_report + a.low + a.medium + a.high; a.withData = a.total - a.none; return a; }
 function bars(rows){ const max = Math.max(1, ...rows.map(r => r[1])); return h("div", { class: "funnel" }, rows.map(r => h("div", { class: "fr" }, h("div", {}, r[0]), h("div", { class: "bar2", title: r[2] || "" }, h("i", { css: { width: Math.max(r[1] ? 2 : 0, Math.round(r[1] * 100 / max)) + "%" } })), h("div", { class: "c" }, num(r[1]), r[2] ? h("small", {}, r[2]) : null)))); }
 // traffic for the window just before this one, for "vs prior" figures (only ranges the 90-day retention fully covers)
 async function priorTraffic(t){ if(!["1h", "6h", "24h", "7d", "30d"].includes(st.range)) return null;
@@ -311,6 +311,7 @@ async function renderResults(my){ let d;
     h("div", { class: "mt" }, card("Human feedback links (everyday work)", h("div", { class: "grid kpis" },
       kp("Links handed out", num(fb.issued), "in this range"), kp("Answered", fb.issued ? ratio(fb.answered, fb.issued) : "-", num(fb.answered) + " of " + num(fb.issued)),
       kp("Useful", num(fb.useful), num(fb.not_useful) + " not useful"), kp("Avg share edited", fb.avg_edited == null ? "-" : Math.round(fb.avg_edited * 100) + "%", "among thumbs-up answers")))),
+    sec("Git-checked per week", "the measure that matters most"), card(null, table([{ l: "Week of", f: "week" }, { l: "Reports", f: "reports", n: 1 }, { l: "Keyed senders", f: "keyed_senders", n: 1 }], d.verified_weekly, "Nothing checked from git in this range.")),
     sec("Self-report against git", "so that staying silent is visible"), card("By tool", table([{ l: "Harness", f: "harness", k: 1 }, { l: "Receipts", f: "receipts", n: 1 }, { l: "With outcome", f: "with_outcome", n: 1 }, { l: "Git checked", f: "git_checked", n: 1 }, { l: "Said success, git failed", f: "said_success_git_failed", n: 1 }, { l: "Said fail, git succeeded", f: "said_fail_git_succeeded", n: 1 }], (d.integrity || {}).by_harness, "No data.")),
     h("div", { class: "note" }, "Git checked " + num((d.integrity || {}).git_checked || 0) + " of " + num((d.integrity || {}).eligible || 0) + " live coding reports at least a day old. Cards declined by users: " + num((d.not_sent || {}).declined || 0) + ", lost before sending: " + num((d.not_sent || {}).lost || 0) + " (as reported by clients)."),
     sec("Declared fields", "stored, never published"), h("div", { class: "grid two" },
@@ -343,6 +344,7 @@ async function renderAgents(my){ let t;
     h("div", { class: "grid kpis" },
       kp("Agent tool calls", num(calls), num(rej) + " rejected" + (calls ? " (" + ratio(rej, calls) + ")" : "")),
       kp("Answers with data", a.total ? ratio(a.withData, a.total) : "-", num(a.withData) + " of " + num(a.total) + " preflight answers"),
+      kp("With a recommendation", a.total ? ratio(a.recommended, a.total) : "-", num(a.recommended) + " answers named a model"),
       kp("Empty answers", num(a.none), a.total ? ratio(a.none, a.total) + " of preflights: each is a reason to send a receipt" : "no preflights yet"),
       kp("Agent-client requests", num(m.agent_clients), m.requests ? ratio(m.agent_clients, m.requests) + " of all requests" : "-"),
       kp("Rate-limited", num(m.rate_limited), m.requests ? ratio(m.rate_limited, m.requests) + " of requests" : "-")),

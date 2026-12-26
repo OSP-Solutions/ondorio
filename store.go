@@ -724,6 +724,13 @@ type Stats struct {
 	Devices   int `json:"devices"`
 	Verified  int `json:"receipts_with_verified_outcome"`
 	Anonymous int `json:"anonymous_receipts"`
+	// The figures /state shows. devices counts every key ever registered, including ones that never sent; keyed_senders does not.
+	Recorded        int `json:"recorded"`
+	KeyedSenders    int `json:"keyed_senders"`
+	GitChecked      int `json:"git_checked"`
+	LiveOrChecked   int `json:"live_or_git_checked"`
+	TaskTypes       int `json:"task_types"`
+	TaskTypesListed int `json:"task_types_listed"`
 	// SetAside counts stored receipts that were set aside, by reason; the reasons are the fixed ones of assess.
 	SetAside map[string]int `json:"set_aside"`
 }

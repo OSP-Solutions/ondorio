@@ -1076,6 +1076,7 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 				out["budget"] = budgetCounts(q.Budget, a.Models, q.IncludeUnknownCost)
 			}
 			answerExtras(out, a, q.Exclude)
+			out["data_status"] = s.status(rows, a, q.Device != "")
 			if q.Device != "" { // said twice on purpose: this label describes one sender's own history
 				out["confidence_label"] = "self:" + conf
 			}
@@ -1098,6 +1099,7 @@ func (s *Server) doPreflight(q pfQuery) (any, *apiErr) {
 		if len(leftOut) > 0 {
 			none["excluded"], none["note"] = leftOut, "Every report for this kind of work was left out by exclude=."
 		}
+		none["data_status"] = s.status(nil, Agg{}, q.Device != "")
 		// counts only: how close this kind of work is to being listed
 		if p := s.classProgress(q.Variant, q.Task); p != nil {
 			none["progress"] = p
@@ -1747,7 +1749,11 @@ func (s *Server) hLeaderboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cacheable(w)
-	s.writeSigned(w, r, 200, withExtra(v, hints.extra()))
+	x := map[string]any{"data_note": earlyStatement, "network": s.network()}
+	for k, val := range hints.extra() {
+		x[k] = val
+	}
+	s.writeSigned(w, r, 200, withExtra(v, x))
 }
 
 func (s *Server) hTaxonomy(w http.ResponseWriter, r *http.Request) {
@@ -1757,7 +1763,10 @@ func (s *Server) hTaxonomy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) hStats(w http.ResponseWriter, r *http.Request) {
 	cacheable(w)
-	writeJSON(w, 200, envelope("ondorio.stats", map[string]any{"stats": s.st.stats(), "funnel": s.st.funnel()}))
+	st, c, n := s.st.stats(), s.st.publicCounts(), s.network()
+	st.Recorded, st.KeyedSenders, st.GitChecked, st.LiveOrChecked = c.Recorded, c.Keyed, c.Verified, c.Weighted
+	st.TaskTypes, st.TaskTypesListed = c.TaskTypes, n.TaskTypesListed
+	writeJSON(w, 200, envelope("ondorio.stats", map[string]any{"stats": st, "funnel": s.st.funnel(), "data_note": earlyStatement}))
 }
 
 // ---------- rate limiter ----------

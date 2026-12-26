@@ -1,7 +1,7 @@
 {
   "name": "Ondorio",
   "description": "Outcome data for AI agents: ask what worked (preflight), record what was done (receipt), report what happened (outcome).",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "url": "https://ondorio.com/mcp",
   "transport": "streamable-http",
   "authentication": {"type": "none", "note": "No key needed to read or write: cards are anonymous by default. A device key (ondorio_register) is optional and only needed for scope me and ondorio_me."},

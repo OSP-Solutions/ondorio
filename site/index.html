@@ -35,17 +35,17 @@
 <article class="card"><div class="k">No install</div><h3>I use ChatGPT, Claude or Gemini</h3><p>Describe a task in your browser and see what has worked for others. No account.</p>
 <a class="btn" href="/try" style="margin-top:4px">Try it in your browser</a></article></div>
 <div id="proof"><p class="proof"><a href="/state">See live counts</a> of receipts, keyed senders and outcomes checked from git.</p></div>
+<p class="note">Ondorio is early. Many kinds of work have few reports or none. Every figure shows how many reports and senders it rests on; until there are enough to compare, treat community figures as hints. <a href="/privacy#data">What happens to your data</a>.</p>
 <p class="note">Free. No account. Reverse it any time with <code>npx ondorio uninstall</code>.</p>
 </div>
 
 <section id="example" aria-labelledby="ex-h"><h2 id="ex-h">What an answer looks like</h2>
-<p><span class="badge warn">Example, not real data</span> Before a task, your agent gets which models tend to hold up, with how many reports and independent contributors stand behind each figure.</p>
+<p><span class="badge warn">Example, not real data</span> This is what an answer looks like while there is little data, which is the usual case today: counts, no ranking, and a plain statement of how far to trust it.</p>
 <ol class="rank" aria-label="Example preflight answer">
-<li><div class="head"><span class="rk">1</span><h3>Model A</h3><span class="big">82<small>%</small></span></div><div class="ib" role="img" aria-label="Success 82 percent, 95% interval 61 to 93 percent"><span class="ib-range" style="left:61%;width:32%"></span><span class="ib-pt" style="left:82%"></span></div><p class="facts"><span>14 independent contributors</span><span>95% interval 61–93%</span><span>Median cost: $1.10</span></p></li>
-<li><div class="head"><span class="rk">2</span><h3>Model B</h3><span class="big">71<small>%</small></span></div><div class="ib" role="img" aria-label="Success 71 percent, 95% interval 48 to 87 percent"><span class="ib-range" style="left:48%;width:39%"></span><span class="ib-pt" style="left:71%"></span></div><p class="facts"><span>9 independent contributors</span><span>95% interval 48–87%</span><span>Median cost: $0.60</span></p></li>
+<li><div class="head"><span class="rk">–</span><h3>Model A</h3><span class="badge warn">too few to rank</span></div><p class="facts"><span>Reports: 2, known outcome: 1</span><span>Senders: 1</span><span>Cost: not reported</span></p></li>
+<li><div class="head"><span class="rk">–</span><h3>Model B</h3><span class="badge warn">too few to rank</span></div><p class="facts"><span>Reports: 1, known outcome: 1</span><span>Senders: 1</span><span>Cost: not reported</span></p></li>
 </ol>
-<ul class="tags"><li><span>Approach that tends to work: plan first, then edit</span><span class="badge ok">11 contributors</span></li></ul>
-<p class="note">Task class: refactor, extract or split, 4–10 files. Where there is not enough data yet, Ondorio says so instead of guessing. <a href="/state">See what has results today.</a></p></section>
+<p class="note">Few reports. A hint, not evidence that one model is better. A model gets a success rate and a rank only from 3 reports with a known outcome, from at least 2 senders. <a href="/state">See what has results today.</a></p></section>
 
 <section aria-labelledby="why-h"><h2 id="why-h">Why agents need outcome memory</h2>
 <div class="grid"><article class="card"><div class="k">Benchmarks</div><h3>They do not predict your work</h3><p>Public benchmarks use synthetic tasks. What you need to know is whether this model's change to this kind of code held up.</p></article><article class="card"><div class="k">Amnesia</div><h3>Every session starts from zero</h3><p>Your agent does not remember that the last three refactors with a plan-first approach survived and the one-shot ones were rewritten.</p></article><article class="card"><div class="k">Guessing</div><h3>Model choice by vibes</h3><p>Cost and speed matter too. Ondorio reports expected cost and time next to how often the work survived.</p></article></div></section>

@@ -13,6 +13,19 @@ func TestResultsPageLayout(t *testing.T) {
 	key := register(t, ts.URL)
 	post(t, ts.URL+"/v1/receipts", key, codeCard("extract-or-split", "2-3", "100-399", "model-a"))
 	s.cache = map[string]cacheEnt{}
+	// one report: counts only, no success rate and no rank
+	_, body, _ := get(t, ts.URL+"/code/refactor/extract-or-split", googlebot)
+	if !strings.Contains(body, "too few to rank") || strings.Contains(body, `class="ib-pt"`) || strings.Contains(body, `class="big"`) {
+		t.Error("a single report must not be shown as a ranked success rate")
+	}
+	if !strings.Contains(body, earlyStatement) {
+		t.Error("results page must say the data is early")
+	}
+	other := register(t, ts.URL)
+	for _, k := range []string{key, other} {
+		post(t, ts.URL+"/v1/receipts", k, codeCard("extract-or-split", "2-3", "100-399", "model-a"))
+	}
+	s.cache = map[string]cacheEnt{}
 	code, body, _ := get(t, ts.URL+"/code/refactor/extract-or-split", googlebot)
 	if code != 200 {
 		t.Fatalf("status %d", code)
